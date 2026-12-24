@@ -12,7 +12,7 @@ final class FolderWatcher {
     private let handler: Handler
     private var stream: FSEventStreamRef?
 
-    init(path: String, onChange: @escaping @MainActor @Sendable () -> Void) {
+    init(paths: [String], onChange: @escaping @MainActor @Sendable () -> Void) {
         handler = Handler(onChange)
         var context = FSEventStreamContext(
             version: 0,
@@ -30,7 +30,7 @@ final class FolderWatcher {
                 MainActor.assumeIsolated { handler.onChange() }
             },
             &context,
-            [path] as CFArray,
+            paths as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
             0.5,
             FSEventStreamCreateFlags(kFSEventStreamCreateFlagNone)

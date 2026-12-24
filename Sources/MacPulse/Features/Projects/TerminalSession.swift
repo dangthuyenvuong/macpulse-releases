@@ -12,6 +12,9 @@ final class TerminalSession: Identifiable {
     let id: UUID
     let title: String
     let number: Int
+    private(set) var icon: String?
+    private(set) var color: String?
+    private(set) var group: String?
     private(set) var isExited = false
 
     @ObservationIgnored let view: InputTrackingTerminalView
@@ -46,6 +49,9 @@ final class TerminalSession: Identifiable {
 
         id = UUID()
         number = metadata.number
+        icon = metadata.icon
+        color = metadata.color
+        group = metadata.group
         taskName = metadata.taskName
         runItemID = metadata.runItemID
         title = metadata.taskName ?? "\(shellName) \(metadata.number)"
@@ -90,6 +96,9 @@ final class TerminalSession: Identifiable {
 
         id = info.id
         number = info.metadata.number
+        icon = info.metadata.icon
+        color = info.metadata.color
+        group = info.metadata.group
         taskName = info.metadata.taskName
         runItemID = info.metadata.runItemID
         title = info.metadata.taskName ?? "\(shellName) \(info.metadata.number)"
@@ -121,6 +130,15 @@ final class TerminalSession: Identifiable {
         self.relay = relay
         view.terminalDelegate = relay
         view.onInterrupt = { [weak self] in self?.interrupt() ?? false }
+    }
+
+    /// Read from `tasks.json` again for a shell found running: a terminal host
+    /// older than these fields does not keep them, and the file may have changed.
+    func show(_ appearance: TaskAppearance) {
+        guard icon != appearance.icon || color != appearance.color || group != appearance.group else { return }
+        icon = appearance.icon
+        color = appearance.color
+        group = appearance.group
     }
 
     // MARK: - From the host
@@ -262,6 +280,11 @@ struct ProjectTerminals {
     var activeID: UUID?
     var isVisible = true
     var nextNumber = 1
+
+    /// Sessions in the order they are listed: each group together.
+    @MainActor var clusters: [[TerminalSession]] {
+        TerminalGrouping.clusters(sessions) { $0.group }
+    }
 
     var active: TerminalSession? {
         sessions.first { $0.id == activeID }

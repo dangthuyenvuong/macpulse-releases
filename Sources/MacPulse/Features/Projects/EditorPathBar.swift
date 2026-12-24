@@ -8,10 +8,7 @@ struct EditorPathBar: View {
     let path: String
 
     private var parts: [String] {
-        let relative = path.hasPrefix(project.path + "/")
-            ? String(path.dropFirst(project.path.count + 1))
-            : path
-        return relative.split(separator: "/").map(String.init)
+        return model.displayPath(path, in: project).split(separator: "/").map(String.init)
     }
 
     var body: some View {

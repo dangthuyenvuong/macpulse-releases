@@ -9,15 +9,15 @@ struct RunMenu: View {
     @State private var isHovered = false
 
     var body: some View {
-        let configurations = model.runConfigurations
-        let items = model.availableRunItems(in: project.id)
+        let problems = model.runProblems
+        let items = model.availableRunItems(in: project)
 
         HStack(spacing: 4) {
-            if let problem = configurations.problems.first {
+            if let problem = problems.first {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 11))
                     .foregroundStyle(.yellow)
-                    .help(configurations.problems.joined(separator: "\n"))
+                    .help(problems.joined(separator: "\n"))
                     .accessibilityLabel(problem)
             }
 
@@ -53,7 +53,8 @@ struct RunMenu: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 1) {
                 ForEach(items) { item in
-                    RunRow(item: item) {
+                    RunRow(item: item, folderName: model.folders(of: project)
+                        .first { $0.path == item.folder }?.name) {
                         isShowing = false
                         model.run(item, in: project)
                     }
@@ -69,6 +70,7 @@ struct RunMenu: View {
 
 private struct RunRow: View {
     let item: RunItem
+    let folderName: String?
     let action: () -> Void
     @State private var isHovered = false
 
@@ -82,6 +84,12 @@ private struct RunRow: View {
                     .font(.system(size: 12))
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if let folderName {
+                    Text(folderName)
+                        .font(.system(size: 10.5))
+                        .lineLimit(1)
+                        .opacity(0.55)
+                }
             }
             .padding(.horizontal, 8)
             .frame(height: 26)

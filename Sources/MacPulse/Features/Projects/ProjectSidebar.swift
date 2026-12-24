@@ -15,7 +15,7 @@ struct ProjectSidebar: View {
             if let error = model.directoryErrors[project.path] {
                 ProjectsEmptyState(
                     icon: "exclamationmark.triangle",
-                    title: "Không mở được thư mục",
+                    title: project.isWorkspace ? "Không mở được workspace" : "Không mở được thư mục",
                     message: "\(error) Thư mục có thể đã bị di chuyển hoặc đổi tên.",
                     actionTitle: "Gỡ khỏi danh sách",
                     action: onRemoveProject
@@ -89,7 +89,7 @@ struct ProjectSidebar: View {
                             notice(row.node.path, depth: row.depth + 1)
                         }
                     }
-                    notice(project.path, depth: 0)
+                    if !project.isWorkspace { notice(project.path, depth: 0) }
                     if rows.isEmpty, model.listings[project.path] != nil {
                         Text("Thư mục trống. Chuột phải để tạo file hoặc thư mục.")
                             .font(.system(size: 11))
@@ -102,17 +102,23 @@ struct ProjectSidebar: View {
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .topLeading)
                 .contentShape(Rectangle())
                 .onTapGesture { model.focusExplorer() }
+                // Below the rows of a workspace there is no one folder to act on.
                 .dropDestination(for: URL.self) { urls, _ in
+                    guard !project.isWorkspace else { return false }
                     model.drop(urls, into: project.path)
                     return true
                 }
                 .contextMenu {
-                    Button("File mới") { create(isFolder: false, in: project.path) }
-                    Button("Thư mục mới") { create(isFolder: true, in: project.path) }
+                    if !project.isWorkspace {
+                        Button("Mở terminal tại đây") { model.newTerminal(in: project, directory: project.path) }
+                        Divider()
+                        Button("File mới") { create(isFolder: false, in: project.path) }
+                        Button("Thư mục mới") { create(isFolder: true, in: project.path) }
+                    }
                 }
             }
             .onChange(of: model.selection) { _, path in
-                if let path { scroller.scrollTo(path) }
+                if let row = model.treeRows.first(where: { $0.node.path == path }) { scroller.scrollTo(row.id) }
             }
             }
         }
@@ -126,9 +132,9 @@ struct ProjectSidebar: View {
         } else {
             ProjectTreeRowView(
                 row: row,
-                isSelected: model.selection == row.id,
+                isSelected: model.selection == row.node.path,
                 isFocused: model.focus == .explorer,
-                gitState: model.gitStatus.state(of: row.node.path)
+                gitState: model.gitState(of: row.node.path, root: row.root)
             ) {
                 model.focusExplorer()
                 // The second click of a double click keeps the tab.
@@ -138,34 +144,42 @@ struct ProjectSidebar: View {
                     ? row.node.path
                     : URL(fileURLWithPath: row.node.path).deletingLastPathComponent().path)
             }
-            .contextMenu { menu(for: row.node) }
+            .contextMenu { menu(for: row) }
         }
     }
 
     @ViewBuilder
-    private func menu(for node: ProjectFileNode) -> some View {
+    private func menu(for row: ProjectTreeRow) -> some View {
+        let node = row.node
         let parent = node.isDirectory
             ? node.path
             : URL(fileURLWithPath: node.path).deletingLastPathComponent().path
 
-        if !node.isDirectory {
+        if node.isDirectory {
+            Button("Mở terminal tại đây") { model.newTerminal(in: project, directory: node.path) }
+            Divider()
+        } else {
             Button("Mở") { model.activate(node, pinned: true) }
         }
         Button("File mới") { create(isFolder: false, in: parent) }
         Button("Thư mục mới") { create(isFolder: true, in: parent) }
         Divider()
-        Button("Đổi tên") { model.beginRename(node) }
-        Button("Nhân bản") { model.duplicate(node) }
-        Divider()
+        if !row.isRoot {
+            Button("Đổi tên") { model.beginRename(node) }
+            Button("Nhân bản") { model.duplicate(node) }
+            Divider()
+        }
         Button("Sao chép đường dẫn") { copy(node.path) }
         Button("Sao chép đường dẫn tương đối") {
-            copy(String(node.path.dropFirst(project.path.count + 1)))
+            copy(model.displayPath(node.path, in: project))
         }
         Button("Hiện trong Finder") {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: node.path)])
         }
-        Divider()
-        Button("Chuyển vào Thùng rác", role: .destructive) { model.trashTarget = node }
+        if !row.isRoot {
+            Divider()
+            Button("Chuyển vào Thùng rác", role: .destructive) { model.trashTarget = node }
+        }
     }
 
     private func copy(_ text: String) {
@@ -246,7 +260,7 @@ private struct ProjectTreeRowView: View {
         HStack(spacing: 5) {
             RowIcon(row: row, name: row.node.name)
             Text(row.node.name)
-                .font(.system(size: 12.5))
+                .font(.system(size: 12.5, weight: row.isRoot ? .semibold : .regular))
                 .foregroundStyle(gitColor ?? .white)
                 .lineLimit(1)
                 .truncationMode(.tail)

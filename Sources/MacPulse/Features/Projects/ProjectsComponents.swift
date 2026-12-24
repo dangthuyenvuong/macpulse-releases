@@ -13,7 +13,7 @@ struct ProjectTab: View {
         HStack(spacing: 2) {
             Button(action: onSelect) {
                 HStack(spacing: 6) {
-                    Image(systemName: "folder.fill")
+                    Image(systemName: project.isWorkspace ? "square.stack.fill" : "folder.fill")
                         .font(.system(size: 10.5))
                         .foregroundStyle(isSelected ? Theme.iconBlue : Theme.tertiaryText)
                     Text(project.name)

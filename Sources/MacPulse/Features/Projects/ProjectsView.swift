@@ -1,6 +1,7 @@
 import AppKit
 import MacPulseCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ProjectsView: View {
     let model: ProjectsViewModel
@@ -40,7 +41,7 @@ struct ProjectsView: View {
                 ProjectsEmptyState(
                     icon: "folder.badge.plus",
                     title: "Chưa có dự án",
-                    message: "Thêm thư mục dự án hoặc một thư mục rỗng để bắt đầu.",
+                    message: "Thêm thư mục dự án hoặc file .code-workspace của VS Code để bắt đầu.",
                     actionTitle: "Thêm dự án",
                     action: chooseFolder
                 )
@@ -183,6 +184,7 @@ struct ProjectsView: View {
                 DetailActionButton(title: "Terminal (⌘J)", icon: "terminal") {
                     model.toggleTerminal(for: project)
                 }
+                RunAllButtons(model: model, project: project)
                 Spacer()
             }
             .padding(.horizontal, 10)
@@ -277,10 +279,12 @@ struct ProjectsView: View {
     private func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
-        panel.canChooseFiles = false
+        // Files are limited to VS Code workspaces; folders stay selectable.
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = UTType(filenameExtension: VSCodeWorkspace.fileExtension).map { [$0] } ?? []
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Chọn thư mục dự án hoặc một thư mục rỗng"
+        panel.message = "Chọn thư mục dự án hoặc file .code-workspace"
         panel.prompt = "Thêm dự án"
         if panel.runModal() == .OK, let url = panel.url {
             model.add(url)
@@ -291,6 +295,14 @@ struct ProjectsView: View {
         #if DEBUG
         if let path = ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_SELECT"] {
             model.reveal(relativePath: path)
+        }
+        if ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_RUN_ALL"] != nil,
+           let project = model.selectedProject {
+            // After the shell of the first terminal is up.
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                model.foldersWithTasks(in: project).forEach { model.runAllTasks(of: $0, in: project) }
+            }
         }
         #endif
     }

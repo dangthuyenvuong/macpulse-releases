@@ -79,6 +79,9 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
 
         private func updateFocus() {
             model.focus = ProjectFocusRegion.of(window?.firstResponder, explorer: model.explorerView)
+            if let terminal = window?.firstResponder as? InputTrackingTerminalView {
+                model.terminalGotFocus(terminal)
+            }
         }
 
         /// Returns true when the key was a shortcut and must go no further.
@@ -161,7 +164,7 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
                 if let node = model.selectedNode { model.beginRename(node) }
             // Delete and forward delete, with or without Command.
             case ([], 51), ([], 117), (.command, 51):
-                if let node = model.selectedNode { model.trashTarget = node }
+                if let node = model.selectedNode, !model.isRoot(node.path) { model.trashTarget = node }
             case ([], 49):
                 if let node = model.selectedNode { model.activate(node) }
             case (.command, 125):

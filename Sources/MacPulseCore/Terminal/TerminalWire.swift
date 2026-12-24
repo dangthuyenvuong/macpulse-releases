@@ -109,8 +109,18 @@ public struct TerminalMetadata: Codable, Equatable, Sendable {
     /// Set for a terminal that ran a task.
     public var taskName: String?
     public var runItemID: String?
+    /// The task's icon, color and group. An older host drops them.
+    public var icon: String?
+    public var color: String?
+    public var group: String?
 
-    public init(projectID: UUID, number: Int, taskName: String? = nil, runItemID: String? = nil) {
+    public init(
+        projectID: UUID, number: Int, taskName: String? = nil, runItemID: String? = nil,
+        icon: String? = nil, color: String? = nil, group: String? = nil
+    ) {
+        self.icon = icon
+        self.color = color
+        self.group = group
         self.projectID = projectID
         self.number = number
         self.taskName = taskName

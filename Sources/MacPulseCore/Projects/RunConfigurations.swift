@@ -1,11 +1,29 @@
 import Foundation
 
+/// How a task asks to be shown: VS Code's `icon` and `presentation.group`.
+public struct TaskAppearance: Equatable, Sendable {
+    /// A codicon name, such as `server`.
+    public var icon: String?
+    /// A theme color name, such as `terminal.ansiRed`.
+    public var color: String?
+    /// Terminals of one group are shown side by side.
+    public var group: String?
+
+    public init(icon: String? = nil, color: String? = nil, group: String? = nil) {
+        self.icon = icon
+        self.color = color
+        self.group = group
+    }
+}
+
 /// A button: one task of `.vscode/tasks.json`, or one configuration of `launch.json`.
 public struct RunItem: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable { case task, launch }
     public let kind: Kind
     public let name: String
-    public var id: String { "\(kind.rawValue):\(name)" }
+    /// The root folder it came from, set only when a project has several.
+    public var folder: String?
+    public var id: String { (folder.map { "\($0)|" } ?? "") + "\(kind.rawValue):\(name)" }
 }
 
 /// What one new terminal runs.
@@ -14,6 +32,7 @@ public struct RunCommand: Equatable, Sendable {
     public let script: String
     public let directory: String
     public let environment: [String: String]
+    public var appearance = TaskAppearance()
 }
 
 public enum RunConfigurationError: Error, LocalizedError, Equatable {
@@ -36,6 +55,8 @@ public enum RunConfigurationError: Error, LocalizedError, Equatable {
 /// and launch configurations run without a debugger.
 public struct RunConfigurations: Equatable, Sendable {
     private var root = ""
+    /// Folder paths by name, for `${workspaceFolder:name}`.
+    private var folders: [String: String] = [:]
     private var tasksText = Data()
     private var launchText = Data()
     public private(set) var items: [RunItem] = []
@@ -44,9 +65,10 @@ public struct RunConfigurations: Equatable, Sendable {
 
     public init() {}
 
-    public static func load(root: String) -> RunConfigurations {
+    public static func load(root: String, folders: [String: String] = [:]) -> RunConfigurations {
         var result = RunConfigurations()
         result.root = root
+        result.folders = folders
         result.tasksText = result.read("tasks.json")
         result.launchText = result.read("launch.json")
 
@@ -149,6 +171,20 @@ public struct RunConfigurations: Equatable, Sendable {
         return entry.merging(mac) { $1 }
     }
 
+    private static func appearance(of task: [String: Any]) -> TaskAppearance {
+        let icon = task["icon"] as? [String: Any]
+        return TaskAppearance(
+            icon: icon?["id"] as? String,
+            color: icon?["color"] as? String,
+            group: (task["presentation"] as? [String: Any])?["group"] as? String
+        )
+    }
+
+    /// How the task of this name is shown, or nil when the file has none.
+    public func appearance(ofTask name: String) -> TaskAppearance? {
+        tasks.first { Self.label(of: $0) == name }.map(Self.appearance)
+    }
+
     private static func label(of task: [String: Any]) -> String? {
         if let label = task["label"] as? String ?? task["taskName"] as? String { return label }
         guard task["type"] as? String == "npm", let script = task["script"] as? String else { return nil }
@@ -164,11 +200,12 @@ public struct RunConfigurations: Equatable, Sendable {
         var directory: String
         var environment: [String: String] = [:]
         var isBackground = false
+        var appearance = TaskAppearance()
     }
 
     /// One entry per terminal to open.
     public func commands(for item: RunItem, activeFile: String? = nil) throws -> [RunCommand] {
-        let context = Context(root: root, activeFile: activeFile)
+        let context = Context(root: root, folders: folders, activeFile: activeFile)
         switch item.kind {
         case .task:
             return try commands(task: item.name, context, [])
@@ -191,6 +228,17 @@ public struct RunConfigurations: Equatable, Sendable {
             }
             return try before + (compound?["configurations"] as? [String] ?? []).flatMap(run)
         }
+    }
+
+    /// Every task of `tasks.json`, one entry per terminal. Tasks that another
+    /// task depends on are left to it, so nothing is started twice.
+    public func commandsForAllTasks(activeFile: String? = nil) throws -> [RunCommand] {
+        let needed = Set(tasks.flatMap(Self.dependencies))
+        let names = items.filter { $0.kind == .task && !needed.contains($0.name) }
+        var seen = Set<String>()
+        return try names
+            .flatMap { try commands(for: $0, activeFile: activeFile) }
+            .filter { seen.insert($0.name).inserted }
     }
 
     /// A task that only groups others with `"dependsOrder": "parallel"` gives each
@@ -217,7 +265,10 @@ public struct RunConfigurations: Equatable, Sendable {
     /// watchers, get their own terminal so the rest is not left waiting.
     private func terminals(_ steps: [Step], named name: String) -> [RunCommand] {
         var result = steps.dropLast().filter(\.isBackground).map {
-            RunCommand(name: $0.name, script: $0.command, directory: $0.directory, environment: $0.environment)
+            RunCommand(
+                name: $0.name, script: $0.command, directory: $0.directory,
+                environment: $0.environment, appearance: $0.appearance
+            )
         }
         let chain = steps.enumerated()
             .filter { !$0.element.isBackground || $0.offset == steps.count - 1 }
@@ -226,7 +277,7 @@ public struct RunConfigurations: Equatable, Sendable {
         if chain.count == 1 {
             result.append(RunCommand(
                 name: name, script: first.command,
-                directory: first.directory, environment: first.environment
+                directory: first.directory, environment: first.environment, appearance: first.appearance
             ))
         } else {
             let script = chain.map { step in
@@ -236,7 +287,10 @@ public struct RunConfigurations: Equatable, Sendable {
                 parts.append(step.command)
                 return "(\(parts.joined(separator: " && ")))"
             }.joined(separator: " && ")
-            result.append(RunCommand(name: name, script: script, directory: root, environment: [:]))
+            result.append(RunCommand(
+                name: name, script: script, directory: root, environment: [:],
+                appearance: chain[chain.count - 1].appearance
+            ))
         }
         return result
     }
@@ -274,6 +328,7 @@ public struct RunConfigurations: Equatable, Sendable {
         if let command {
             var step = Step(name: name, command: command, directory: directory, environment: environment)
             step.isBackground = task["isBackground"] as? Bool ?? false
+            step.appearance = Self.appearance(of: task)
             steps.append(step)
         } else if dependencies.isEmpty {
             throw RunConfigurationError.unsupported("task loại “\(type)”")
@@ -387,6 +442,7 @@ public struct RunConfigurations: Equatable, Sendable {
 
     private struct Context {
         let root: String
+        let folders: [String: String]
         let activeFile: String?
 
         /// An expanded path; relative ones start at the project folder.
@@ -419,6 +475,14 @@ public struct RunConfigurations: Equatable, Sendable {
             return result + rest
         }
 
+        /// Names VS Code fills in itself. One that cannot be filled here is an
+        /// error rather than an empty string in a command.
+        private static let editorVariables: Set<String> = [
+            "file", "relativeFile", "relativeFileDirname", "fileBasename", "fileBasenameNoExtension",
+            "fileDirname", "fileDirnameBasename", "fileExtname", "fileWorkspaceFolder",
+            "lineNumber", "columnNumber", "selectedText", "execPath", "defaultBuildTask",
+        ]
+
         private func value(of name: String) throws -> String {
             let environment = ProcessInfo.processInfo.environment
             switch name {
@@ -428,6 +492,11 @@ public struct RunConfigurations: Equatable, Sendable {
             case "pathSeparator", "/": return "/"
             default: break
             }
+            if name.hasPrefix("workspaceFolder:"),
+               let folder = folders[String(name.dropFirst("workspaceFolder:".count))] { return folder }
+            // Not a VS Code name, such as ${SHELL} or ${PORT}: VS Code leaves it
+            // for the shell to expand.
+            if !name.contains(":"), !Self.editorVariables.contains(name) { return "${\(name)}" }
             if name.hasPrefix("env:") { return environment[String(name.dropFirst(4))] ?? "" }
             if let activeFile {
                 let url = URL(fileURLWithPath: activeFile)
@@ -438,6 +507,14 @@ public struct RunConfigurations: Equatable, Sendable {
                 case "fileBasename": return url.lastPathComponent
                 case "fileBasenameNoExtension": return url.deletingPathExtension().lastPathComponent
                 case "fileDirname": return url.deletingLastPathComponent().path
+                case "fileDirnameBasename": return url.deletingLastPathComponent().lastPathComponent
+                case "relativeFileDirname":
+                    let directory = url.deletingLastPathComponent().path
+                    if directory == root { return "." }
+                    return directory.hasPrefix(root + "/") ? String(directory.dropFirst(root.count + 1)) : directory
+                case "fileWorkspaceFolder":
+                    return folders.values.filter { activeFile.hasPrefix($0 + "/") }
+                        .max { $0.count < $1.count } ?? root
                 case "fileExtname": return url.pathExtension.isEmpty ? "" : "." + url.pathExtension
                 default: break
                 }

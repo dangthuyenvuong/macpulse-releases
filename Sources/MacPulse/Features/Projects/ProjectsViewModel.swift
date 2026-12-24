@@ -9,8 +9,13 @@ struct ProjectTreeRow: Identifiable {
     let isExpanded: Bool
     /// The row of an item that is still being named.
     var isDraft = false
+    /// The root folder this row is listed under. Folders of a workspace may nest,
+    /// so the path alone does not identify a row.
+    var root = ""
+    /// A workspace folder itself: it cannot be renamed, moved or trashed from here.
+    var isRoot = false
 
-    var id: String { node.path }
+    var id: String { root + "\u{0}" + node.path }
 }
 
 /// A name being typed in the tree: for a new item, or to rename one.
@@ -68,16 +73,18 @@ final class ProjectsViewModel {
     @ObservationIgnored weak var explorerView: NSView?
     @ObservationIgnored private var cutMarker: Int?
     private(set) var edit: ProjectTreeEdit?
-    private(set) var gitStatus = GitStatus()
+    private var gitStatuses: [String: GitStatus] = [:]
+    /// The roots of each project shown so far.
+    private var folderCache: [UUID: [WorkspaceFolder]] = [:]
     private var selections: [UUID: String] = [:]
     @ObservationIgnored private var gitTask: Task<Void, Never>?
     @ObservationIgnored private var gitIsStale = false
 
     private var terminalsByProject: [UUID: ProjectTerminals] = [:]
-    /// The buttons read from the selected project's `.vscode` folder.
-    private(set) var runConfigurations = RunConfigurations()
+    /// The buttons read from each root's `.vscode` folder, keyed by root path.
+    private(set) var runConfigurations: [String: RunConfigurations] = [:]
     @ObservationIgnored private var watcher: FolderWatcher?
-    @ObservationIgnored private var watchedPath: String?
+    @ObservationIgnored private var watchedPaths: [String] = []
 
     private var expanded: [UUID: Set<String>] = [:]
     private var editors: [UUID: EditorTabs] = [:]
@@ -145,7 +152,8 @@ final class ProjectsViewModel {
             // The live shells replace what was saved from them.
             let saved = pendingTerminals.removeValue(forKey: projectID)
             var state = ProjectTerminals()
-            for info in infos {
+            // The order they were opened in, whatever order the host lists them.
+            for info in infos.sorted(by: { $0.metadata.number < $1.metadata.number }) {
                 let session = TerminalSession(attachingTo: info)
                 watchClose(of: session, in: projectID)
                 state.sessions.append(session)
@@ -207,7 +215,7 @@ final class ProjectsViewModel {
 
     private func restoreTerminals(_ saved: AppState.Terminals, in project: DevProject) {
         // Keep them for later while the folder is missing, e.g. an unmounted disk.
-        guard isDirectory(project.path) else { return }
+        guard let home = directory(of: project), isDirectory(home) else { return }
         pendingTerminals[project.id] = nil
         // State saved by an earlier version may still hold task terminals.
         let saved = saved.withoutTasks()
@@ -216,7 +224,7 @@ final class ProjectsViewModel {
         state.sessions = saved.sessions.map {
             TerminalSession(
                 metadata: TerminalMetadata(projectID: project.id, number: $0.number),
-                directory: isDirectory($0.directory) ? $0.directory : project.path,
+                directory: isDirectory($0.directory) ? $0.directory : home,
                 previousOutput: $0.output
             )
         }
@@ -250,15 +258,66 @@ final class ProjectsViewModel {
         list.selectedID.flatMap { selections[$0] }
     }
 
+    // MARK: - Roots
+
+    /// Empty when a workspace file cannot be read.
+    func folders(of project: DevProject) -> [WorkspaceFolder] {
+        folderCache[project.id] ?? (try? project.loadFolders()) ?? []
+    }
+
+    /// Where a project's shells start by default.
+    private func directory(of project: DevProject) -> String? {
+        folders(of: project).first?.path
+    }
+
+    /// The root that holds `path`; the deepest one when roots nest.
+    func root(of path: String, in project: DevProject) -> WorkspaceFolder? {
+        folders(of: project)
+            .filter { path == $0.path || path.hasPrefix($0.path + "/") }
+            .max { $0.path.count < $1.path.count }
+    }
+
+    func isRoot(_ path: String) -> Bool {
+        guard let project = selectedProject, project.isWorkspace else { return false }
+        return folders(of: project).contains { $0.path == path }
+    }
+
+    /// Relative to its root; a workspace also names the root.
+    func displayPath(_ path: String, in project: DevProject) -> String {
+        guard let root = root(of: path, in: project) else { return path }
+        let rest = String(path.dropFirst(root.path.count + 1))
+        guard project.isWorkspace else { return rest.isEmpty ? path : rest }
+        return rest.isEmpty ? root.name : root.name + "/" + rest
+    }
+
+    func gitState(of path: String, root: String) -> GitFileState? {
+        gitStatuses[root]?.state(of: path)
+    }
+
     var treeRows: [ProjectTreeRow] {
         guard let project = selectedProject else { return [] }
+        let open = expanded[project.id] ?? []
         var rows: [ProjectTreeRow] = []
-        appendRows(of: project.path, depth: 0, open: expanded[project.id] ?? [], into: &rows)
+        for folder in folders(of: project) {
+            guard project.isWorkspace else {
+                appendRows(of: folder.path, root: folder.path, depth: 0, open: open, into: &rows)
+                continue
+            }
+            let isExpanded = open.contains(folder.path)
+            let node = ProjectFileNode(path: folder.path, name: folder.name, isDirectory: true)
+            rows.append(ProjectTreeRow(
+                node: node, depth: 0, isExpanded: isExpanded, root: folder.path, isRoot: true
+            ))
+            if isExpanded {
+                appendRows(of: folder.path, root: folder.path, depth: 1, open: open, into: &rows)
+            }
+        }
         return rows
     }
 
     private func appendRows(
         of directory: String,
+        root: String,
         depth: Int,
         open: Set<String>,
         into rows: inout [ProjectTreeRow]
@@ -269,13 +328,13 @@ final class ProjectsViewModel {
                 name: "",
                 isDirectory: edit.kind == .newFolder
             )
-            rows.append(ProjectTreeRow(node: node, depth: depth, isExpanded: false, isDraft: true))
+            rows.append(ProjectTreeRow(node: node, depth: depth, isExpanded: false, isDraft: true, root: root))
         }
         for node in listings[directory]?.nodes ?? [] {
             let isExpanded = node.isDirectory && open.contains(node.path)
-            rows.append(ProjectTreeRow(node: node, depth: depth, isExpanded: isExpanded))
+            rows.append(ProjectTreeRow(node: node, depth: depth, isExpanded: isExpanded, root: root))
             if isExpanded {
-                appendRows(of: node.path, depth: depth + 1, open: open, into: &rows)
+                appendRows(of: node.path, root: root, depth: depth + 1, open: open, into: &rows)
             }
         }
     }
@@ -291,8 +350,8 @@ final class ProjectsViewModel {
     func select(_ id: UUID) {
         guard list.selectedID != id else { return }
         edit = nil
-        gitStatus = GitStatus()
-        runConfigurations = RunConfigurations()
+        gitStatuses = [:]
+        runConfigurations = [:]
         list.selectedID = id
         persist()
         refresh()
@@ -306,6 +365,7 @@ final class ProjectsViewModel {
         let closed = editors.removeValue(forKey: id)?.paths ?? []
         release(closed)
         selections[id] = nil
+        folderCache[id] = nil
         pendingTerminals[id] = nil
         edit = nil
         persist()
@@ -324,16 +384,53 @@ final class ProjectsViewModel {
 
     /// Re-reads what the current tab shows, so changes made by other tools appear.
     func refresh() {
-        watch(selectedProject?.path)
-        guard let project = selectedProject else { return }
-        loadDirectory(project.path)
+        guard let project = selectedProject else {
+            watch([])
+            return
+        }
+        let folders: [WorkspaceFolder]
+        do {
+            folders = try project.loadFolders()
+            directoryErrors[project.path] = nil
+        } catch {
+            folders = []
+            directoryErrors[project.path] = error.localizedDescription
+        }
+        if folderCache[project.id] != folders { folderCache[project.id] = folders }
+        // A workspace opens with all its folders expanded, as VS Code does.
+        if project.isWorkspace, expanded[project.id] == nil, !folders.isEmpty {
+            expanded[project.id] = Set(folders.map(\.path))
+        }
+
+        watch(folders.map(\.path))
+        for folder in folders { loadDirectory(folder.path) }
         for path in expanded[project.id] ?? [] {
             loadDirectory(path)
         }
         loadActiveDocument()
         loadGitStatus()
-        let configurations = RunConfigurations.load(root: project.path)
+        let names = Dictionary(folders.map { ($0.name, $0.path) }) { first, _ in first }
+        let configurations = Dictionary(uniqueKeysWithValues: folders.map {
+            ($0.path, RunConfigurations.load(root: $0.path, folders: names))
+        })
         if configurations != runConfigurations { runConfigurations = configurations }
+        showTaskAppearances(in: project)
+    }
+
+    /// Gives each task terminal the icon, color and group its task has now.
+    private func showTaskAppearances(in project: DevProject) {
+        for session in terminals(for: project.id).sessions where session.runItemID != nil {
+            for folder in folders(of: project) {
+                guard let configurations = runConfigurations[folder.path] else { continue }
+                // A workspace adds the folder to the title of its task terminals.
+                let suffix = project.isWorkspace ? " · \(folder.name)" : ""
+                guard session.title.hasSuffix(suffix),
+                      let appearance = configurations.appearance(ofTask: String(session.title.dropLast(suffix.count)))
+                else { continue }
+                session.show(appearance)
+                break
+            }
+        }
     }
 
     /// One git process at a time; changes that arrive meanwhile run it once more.
@@ -342,26 +439,26 @@ final class ProjectsViewModel {
             gitIsStale = true
             return
         }
-        guard let path = selectedProject?.path else { return }
+        guard let project = selectedProject else { return }
+        let roots = folders(of: project).map(\.path)
         gitTask = Task {
-            let status = await Task.detached(priority: .utility) {
-                GitStatus.load(directory: path)
+            let statuses = await Task.detached(priority: .utility) {
+                roots.map { ($0, GitStatus.load(directory: $0)) }
             }.value
             gitTask = nil
-            if selectedProject?.path == path { gitStatus = status }
-            if gitIsStale || selectedProject?.path != path {
+            let isCurrent = selectedProject?.id == project.id
+            if isCurrent { gitStatuses = Dictionary(uniqueKeysWithValues: statuses) }
+            if gitIsStale || !isCurrent {
                 gitIsStale = false
                 loadGitStatus()
             }
         }
     }
 
-    private func watch(_ path: String?) {
-        guard path != watchedPath else { return }
-        watchedPath = path
-        watcher = path.map { path in
-            FolderWatcher(path: path) { [weak self] in self?.refresh() }
-        }
+    private func watch(_ paths: [String]) {
+        guard paths != watchedPaths else { return }
+        watchedPaths = paths
+        watcher = paths.isEmpty ? nil : FolderWatcher(paths: paths) { [weak self] in self?.refresh() }
     }
 
     // MARK: - Terminals
@@ -386,13 +483,16 @@ final class ProjectsViewModel {
         }
     }
 
-    func newTerminal(in project: DevProject) {
-        guard isDirectory(project.path) else { return }
+    /// Opens a shell in the panel, in `directory` when one is given.
+    func newTerminal(in project: DevProject, directory: String? = nil) {
+        // In a workspace, the folder being worked in; otherwise the first one.
+        let selected = selections[project.id].flatMap { root(of: $0, in: project)?.path }
+        guard let home = directory ?? selected ?? self.directory(of: project), isDirectory(home) else { return }
 
         var state = terminals(for: project.id)
         let session = TerminalSession(
             metadata: TerminalMetadata(projectID: project.id, number: state.nextNumber),
-            directory: project.path
+            directory: home
         )
         state.nextNumber += 1
         state.sessions.append(session)
@@ -403,55 +503,161 @@ final class ProjectsViewModel {
 
     /// The buttons to show: not those that already have a terminal. A compound
     /// task opens terminals named after its parts, so their buttons go too.
-    func availableRunItems(in projectID: UUID) -> [RunItem] {
-        let sessions = terminals(for: projectID).sessions
+    func availableRunItems(in project: DevProject) -> [RunItem] {
+        let sessions = terminals(for: project.id).sessions
         let opened = Set(sessions.compactMap(\.runItemID))
         let taskNames = Set(sessions.filter { $0.runItemID != nil }.map(\.title))
-        return runConfigurations.items.filter {
-            !opened.contains($0.id) && !($0.kind == .task && taskNames.contains($0.name))
+        return folders(of: project).flatMap { folder in
+            (runConfigurations[folder.path]?.items ?? []).compactMap { item -> RunItem? in
+                var item = item
+                if project.isWorkspace { item.folder = folder.path }
+                let title = terminalTitle(item.name, folder: item.folder, in: project)
+                return opened.contains(item.id) || (item.kind == .task && taskNames.contains(title))
+                    ? nil : item
+            }
+        }
+    }
+
+    /// Folders of a workspace often share task names, so the title says which.
+    private func terminalTitle(_ name: String, folder: String?, in project: DevProject) -> String {
+        guard let folder, let root = folders(of: project).first(where: { $0.path == folder })
+        else { return name }
+        return "\(name) · \(root.name)"
+    }
+
+    var runProblems: [String] {
+        guard let project = selectedProject else { return [] }
+        return folders(of: project).flatMap { folder in
+            (runConfigurations[folder.path]?.problems ?? []).map {
+                project.isWorkspace ? "\(folder.name): \($0)" : $0
+            }
         }
     }
 
     /// Runs a task or launch configuration, each command in a new terminal of its name.
     func run(_ item: RunItem, in project: DevProject) {
-        let commands: [RunCommand]
+        guard let home = item.folder ?? directory(of: project) else { return }
         do {
             // Read again, so an edit made a moment ago counts.
-            commands = try RunConfigurations.load(root: project.path)
+            let commands = try loadConfigurations(home, in: project)
                 .commands(for: item, activeFile: selectedFile)
+            open(commands, itemID: item.id, folder: item.folder, in: project)
         } catch {
             TerminalConfirmation.cannotRun(item.name, reason: error.localizedDescription)
-            return
         }
+    }
+
+    /// Roots whose `tasks.json` has tasks, each with its own "run all" button.
+    func foldersWithTasks(in project: DevProject) -> [WorkspaceFolder] {
+        folders(of: project).filter { folder in
+            runConfigurations[folder.path]?.items.contains { $0.kind == .task } == true
+        }
+    }
+
+    func runAllTasks(of folder: WorkspaceFolder, in project: DevProject) {
+        do {
+            let commands = try loadConfigurations(folder.path, in: project)
+                .commandsForAllTasks(activeFile: selectedFile)
+            open(commands, itemID: "all:\(folder.path)",
+                 folder: project.isWorkspace ? folder.path : nil, in: project)
+        } catch {
+            TerminalConfirmation.cannotRun("Tất cả task của \(folder.name)", reason: error.localizedDescription)
+        }
+    }
+
+    private func loadConfigurations(_ root: String, in project: DevProject) -> RunConfigurations {
+        let names = Dictionary(folders(of: project).map { ($0.name, $0.path) }) { first, _ in first }
+        return RunConfigurations.load(root: root, folders: names)
+    }
+
+    private func open(_ commands: [RunCommand], itemID: String, folder: String?, in project: DevProject) {
         for command in commands {
             guard isDirectory(command.directory) else {
                 TerminalConfirmation.cannotRun(command.name, reason: "Không có thư mục \(command.directory).")
                 return
             }
-            var state = terminals(for: project.id)
-            // A part that is already running, such as the server, is not started twice.
-            if let running = state.sessions.first(where: {
-                $0.runItemID != nil && $0.title == command.name && $0.hasRunningCommand
+            let title = terminalTitle(command.name, folder: folder, in: project)
+            let existing = terminals(for: project.id).sessions.first {
+                $0.runItemID != nil && $0.title == title
+            }
+            // A part that is already running, such as the server, is not started
+            // twice; a finished one gives up its terminal to the new run.
+            if let existing {
+                if existing.hasRunningCommand {
+                    terminalsByProject[project.id]?.activeID = existing.id
+                    terminalsByProject[project.id]?.isVisible = true
+                    continue
+                }
+                closeTerminal(existing.id, in: project.id)
+            }
+            start(command, title: title, itemID: itemID, in: project)
+        }
+    }
+
+    private func start(_ command: RunCommand, title: String, itemID: String, in project: DevProject) {
+        var state = terminals(for: project.id)
+        // A line typed before the shell reads it is cut at 1024 bytes, so a long
+        // command goes in through the environment instead.
+        var script = command.script
+        var environment = command.environment
+        if script.utf8.count > 900 {
+            environment["MACPULSE_TASK"] = script
+            script = "eval \"$MACPULSE_TASK\""
+        }
+        let session = TerminalSession(
+            metadata: TerminalMetadata(
+                projectID: project.id, number: state.nextNumber,
+                taskName: title, runItemID: itemID,
+                icon: command.appearance.icon, color: command.appearance.color,
+                group: command.appearance.group
+            ),
+            directory: command.directory,
+            extraEnvironment: environment
+        )
+        state.nextNumber += 1
+        state.sessions.append(session)
+        state.activeID = session.id
+        state.isVisible = true
+        terminalsByProject[project.id] = state
+        watchClose(of: session, in: project.id)
+        session.run(script)
+    }
+
+    /// Stops the task in this terminal and runs it again from its file.
+    func restart(_ session: TerminalSession, in project: DevProject) {
+        guard let itemID = session.runItemID else { return }
+        for folder in folders(of: project) {
+            let configurations = loadConfigurations(folder.path, in: project)
+            let prefix = project.isWorkspace ? folder.path : nil
+            let commands: [RunCommand]
+            if itemID == "all:\(folder.path)" {
+                commands = (try? configurations.commandsForAllTasks(activeFile: selectedFile)) ?? []
+            } else if let item = configurations.items.first(where: {
+                var item = $0
+                item.folder = prefix
+                return item.id == itemID
             }) {
-                terminalsByProject[project.id]?.activeID = running.id
+                commands = (try? configurations.commands(for: item, activeFile: selectedFile)) ?? []
+            } else {
                 continue
             }
-            let session = TerminalSession(
-                metadata: TerminalMetadata(
-                    projectID: project.id, number: state.nextNumber,
-                    taskName: command.name, runItemID: item.id
-                ),
-                directory: command.directory,
-                extraEnvironment: command.environment
-            )
-            state.nextNumber += 1
-            state.sessions.append(session)
-            state.activeID = session.id
-            state.isVisible = true
-            terminalsByProject[project.id] = state
-            watchClose(of: session, in: project.id)
-            session.run(command.script)
+            guard let command = commands.first(where: {
+                terminalTitle($0.name, folder: prefix, in: project) == session.title
+            }) else { continue }
+            closeTerminal(session.id, in: project.id)
+            start(command, title: session.title, itemID: itemID, in: project)
+            return
         }
+        TerminalConfirmation.cannotRun(session.title, reason: "Task này không còn trong tasks.json.")
+    }
+
+    /// Keeps the list and ⌘W on the pane that has the keyboard.
+    func terminalGotFocus(_ view: NSResponder) {
+        guard let id = list.selectedID,
+              let session = terminals(for: id).sessions.first(where: { $0.view === view }),
+              terminalsByProject[id]?.activeID != session.id
+        else { return }
+        terminalsByProject[id]?.activeID = session.id
     }
 
     func selectTerminal(_ id: UUID, in projectID: UUID) {
@@ -575,8 +781,8 @@ final class ProjectsViewModel {
 
     /// Opens a file by path relative to the project, expanding its parents.
     func reveal(relativePath: String) {
-        guard let project = selectedProject else { return }
-        var url = project.url
+        guard let project = selectedProject, let home = directory(of: project) else { return }
+        var url = URL(fileURLWithPath: home, isDirectory: true)
         let parts = relativePath.split(separator: "/").map(String.init)
         for part in parts.dropLast() {
             url.appendPathComponent(part)
@@ -626,12 +832,12 @@ final class ProjectsViewModel {
         guard let id = list.selectedID, let node = selectedNode else { return }
         if node.isDirectory, expanded[id]?.remove(node.path) != nil { return }
         let parent = URL(fileURLWithPath: node.path).deletingLastPathComponent().path
-        if parent != selectedProject?.path { selections[id] = parent }
+        if !isRoot(node.path), parent != selectedProject?.path { selections[id] = parent }
     }
 
     /// The folder that new and pasted items go into.
     private var targetDirectory: String? {
-        guard let node = selectedNode else { return selectedProject?.path }
+        guard let node = selectedNode else { return selectedProject.flatMap(directory) }
         return node.isDirectory
             ? node.path
             : URL(fileURLWithPath: node.path).deletingLastPathComponent().path
@@ -639,7 +845,7 @@ final class ProjectsViewModel {
 
     /// Puts the selection on the system clipboard, so Finder can paste it too.
     func copySelection(cut: Bool) {
-        guard let node = selectedNode else { return }
+        guard let node = selectedNode, !(cut && isRoot(node.path)) else { return }
         let board = NSPasteboard.general
         board.clearContents()
         board.writeObjects([URL(fileURLWithPath: node.path) as NSURL])
@@ -656,9 +862,9 @@ final class ProjectsViewModel {
 
     /// Items dropped from inside the project move; anything from outside is copied.
     func drop(_ urls: [URL], into directory: String) {
-        guard let root = selectedProject?.path else { return }
-        for url in urls {
-            transfer([url], into: directory, moving: url.path.hasPrefix(root + "/"))
+        guard let project = selectedProject else { return }
+        for url in urls where !isRoot(url.path) {
+            transfer([url], into: directory, moving: root(of: url.path, in: project) != nil)
         }
     }
 
@@ -707,8 +913,9 @@ final class ProjectsViewModel {
     func cycleTerminal(by offset: Int) {
         guard let id = list.selectedID else { return }
         let state = terminals(for: id)
-        guard let index = state.sessions.firstIndex(where: { $0.id == state.activeID }) else { return }
-        selectTerminal(state.sessions[(index + offset + state.sessions.count) % state.sessions.count].id, in: id)
+        let sessions = state.clusters.flatMap { $0 }
+        guard let index = sessions.firstIndex(where: { $0.id == state.activeID }) else { return }
+        selectTerminal(sessions[(index + offset + sessions.count) % sessions.count].id, in: id)
     }
 
     func requestCloseActiveTerminal() {
@@ -722,12 +929,12 @@ final class ProjectsViewModel {
 
     /// Starts naming a new item. Without a folder it goes beside the selection.
     func beginCreate(isFolder: Bool, in directory: String? = nil) {
-        guard let project = selectedProject else { return }
+        guard let project = selectedProject, let home = self.directory(of: project) else { return }
         let parent = directory ?? selection.map { selected in
             listings[selected] != nil && expanded[project.id]?.contains(selected) == true
                 ? selected
                 : URL(fileURLWithPath: selected).deletingLastPathComponent().path
-        } ?? project.path
+        } ?? home
         if parent != project.path {
             expanded[project.id, default: []].insert(parent)
             loadDirectory(parent)
@@ -736,6 +943,7 @@ final class ProjectsViewModel {
     }
 
     func beginRename(_ node: ProjectFileNode) {
+        guard !isRoot(node.path) else { return }
         edit = ProjectTreeEdit(
             kind: .rename(node.path),
             parent: URL(fileURLWithPath: node.path).deletingLastPathComponent().path
@@ -793,7 +1001,7 @@ final class ProjectsViewModel {
     }
 
     func moveToTrash(_ node: ProjectFileNode) {
-        guard let id = list.selectedID else { return }
+        guard let id = list.selectedID, !isRoot(node.path) else { return }
         do {
             try FileManager.default.trashItem(at: URL(fileURLWithPath: node.path), resultingItemURL: nil)
             move(node.path, to: nil, in: id)

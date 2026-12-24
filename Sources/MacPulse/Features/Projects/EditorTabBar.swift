@@ -16,9 +16,7 @@ struct EditorTabBar: View {
                     ForEach(tabs.paths, id: \.self) { path in
                         EditorTab(
                             name: URL(fileURLWithPath: path).lastPathComponent,
-                            help: path.hasPrefix(project.path + "/")
-                                ? String(path.dropFirst(project.path.count + 1))
-                                : path,
+                            help: model.displayPath(path, in: project),
                             isActive: path == tabs.active,
                             isPreview: path == tabs.preview,
                             isFocused: model.focus == .editor,

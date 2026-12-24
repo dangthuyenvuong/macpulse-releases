@@ -1,7 +1,7 @@
 import Foundation
 
-/// A folder the user pinned in the Projects screen. Only the reference is stored;
-/// the folder itself is never modified or removed by the app.
+/// A folder or VS Code workspace file the user pinned in the Projects screen. Only
+/// the reference is stored; nothing is modified or removed by adding or removing it.
 public struct DevProject: Codable, Identifiable, Hashable, Sendable {
     public let id: UUID
     public let path: String
@@ -11,8 +11,19 @@ public struct DevProject: Codable, Identifiable, Hashable, Sendable {
         self.path = path
     }
 
-    public var name: String { URL(fileURLWithPath: path).lastPathComponent }
-    public var url: URL { URL(fileURLWithPath: path, isDirectory: true) }
+    public var isWorkspace: Bool { VSCodeWorkspace.isWorkspaceFile(path) }
+
+    public var name: String {
+        let url = URL(fileURLWithPath: path)
+        return isWorkspace ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
+    }
+
+    public var url: URL { URL(fileURLWithPath: path, isDirectory: !isWorkspace) }
+
+    /// The roots to show. A workspace file is read each time, so edits to it count.
+    public func loadFolders() throws -> [WorkspaceFolder] {
+        isWorkspace ? try VSCodeWorkspace.folders(at: path) : [WorkspaceFolder(path: path)]
+    }
 }
 
 public struct DevProjectList: Codable, Equatable, Sendable {
