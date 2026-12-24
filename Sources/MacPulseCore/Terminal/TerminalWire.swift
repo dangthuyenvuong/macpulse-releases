@@ -163,5 +163,6 @@ enum TerminalMessage: Codable {
     case attach(id: UUID)
     case resize(id: UUID, columns: Int, rows: Int)
     case close(id: UUID)
+    case clear(id: UUID)
     case exited(id: UUID)
 }

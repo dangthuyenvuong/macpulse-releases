@@ -17,6 +17,15 @@ enum TerminalConfirmation {
         )
     }
 
+    static func closeTerminals(_ sessions: [TerminalSession]) -> Bool {
+        let running = sessions.filter(\.hasRunningCommand).count
+        return running == 0 || ask(
+            title: "Đóng \(sessions.count) terminal?",
+            message: "\(running) terminal đang chạy lệnh. Các lệnh này sẽ bị dừng.",
+            action: "Đóng terminal"
+        )
+    }
+
     static func quit() -> Bool {
         let model = ProjectsViewModel.shared
         var unsaved = model.unsavedPaths()

@@ -120,6 +120,7 @@ struct ProjectsView: View {
                 ProjectTab(
                     project: project,
                     isSelected: project.id == model.list.selectedID,
+                    runningCount: model.runningTerminalCount(in: project.id),
                     onSelect: { model.select(project.id) },
                     onRemove: { removeTarget = project }
                 )
@@ -173,10 +174,12 @@ struct ProjectsView: View {
                 .fill(Theme.divider)
                 .frame(height: 1)
             HStack {
-                DetailActionButton(title: "Terminal (⌘J)", icon: "terminal") {
+                DetailActionButton(title: "Terminal", icon: "terminal", shortcut: "⌘J") {
                     model.toggleTerminal(for: project)
                 }
-                Spacer()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    TerminalChips(model: model, project: project)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4)

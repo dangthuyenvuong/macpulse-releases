@@ -56,12 +56,12 @@ struct ProjectSidebar: View {
                     model.focus == .explorer ? Theme.selection : Theme.cardBackgroundStrong,
                     in: RoundedRectangle(cornerRadius: 7)
                 )
-                .help("Explorer")
+                .tooltip("Explorer", shortcut: "⇧⌘E")
                 .accessibilityLabel("Explorer")
                 .accessibilityAddTraits(.isSelected)
             Spacer()
-            headerButton("File mới", icon: "doc.badge.plus") { create(isFolder: false) }
-            headerButton("Thư mục mới", icon: "folder.badge.plus") { create(isFolder: true) }
+            headerButton("File mới", icon: "doc.badge.plus", shortcut: "⌘N") { create(isFolder: false) }
+            headerButton("Thư mục mới", icon: "folder.badge.plus", shortcut: "⇧⌘N") { create(isFolder: true) }
             headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
             headerButton("Thu gọn tất cả", icon: "square.on.square") { model.collapseAll() }
         }
@@ -69,8 +69,10 @@ struct ProjectSidebar: View {
         .padding(.vertical, 6)
     }
 
-    private func headerButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        IconButton(title: title, icon: icon, weight: .regular, side: 22, action: action)
+    private func headerButton(
+        _ title: String, icon: String, shortcut: String? = nil, action: @escaping () -> Void
+    ) -> some View {
+        IconButton(title: title, icon: icon, weight: .regular, side: 22, shortcut: shortcut, action: action)
     }
 
     private func create(isFolder: Bool, in directory: String? = nil) {

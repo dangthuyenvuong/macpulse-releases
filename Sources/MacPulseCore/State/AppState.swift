@@ -55,8 +55,11 @@ public struct AppState: Codable, Equatable, Sendable {
         public var output: String
         /// Set for a terminal that ran a task.
         public var title: String?
+        /// The name the user gave it.
+        public var name: String?
 
-        public init(number: Int, directory: String, output: String, title: String? = nil) {
+        public init(number: Int, directory: String, output: String, title: String? = nil, name: String? = nil) {
+            self.name = name
             self.title = title
             self.number = number
             self.directory = directory
@@ -73,6 +76,8 @@ public struct AppState: Codable, Equatable, Sendable {
         /// older state still loads.
         public var activeNumber: Int?
         public var showsPanel: Bool?
+        /// Names of running terminals, keyed by their UUID string.
+        public var names: [String: String]?
 
         public init(sessions: [Terminal], activeIndex: Int?, isVisible: Bool, nextNumber: Int) {
             self.sessions = sessions

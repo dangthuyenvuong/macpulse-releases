@@ -12,6 +12,8 @@ struct IconButton: View {
     var side: CGFloat = 24
     /// Keeps the square while something the button opened is showing.
     var isActive = false
+    /// Shown beside the title in the tooltip.
+    var shortcut: String?
     let action: () -> Void
 
     var body: some View {
@@ -20,7 +22,7 @@ struct IconButton: View {
                 .font(.system(size: iconSize, weight: weight))
         }
         .buttonStyle(Style(tint: tint, side: side, isActive: isActive))
-        .help(title)
+        .tooltip(title, shortcut: shortcut)
         .accessibilityLabel(title)
     }
 

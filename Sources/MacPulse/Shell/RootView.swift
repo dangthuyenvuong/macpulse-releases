@@ -22,6 +22,7 @@ struct RootView: View {
         .background(WindowCloseGuard())
         .background(TitleBarDoubleClick())
         .ignoresSafeArea(.container, edges: .top)
+        .tooltipHost()
         .preferredColorScheme(.dark)
         .onChange(of: selection) { _, value in
             AppStateController.shared.state.section = value.rawValue
