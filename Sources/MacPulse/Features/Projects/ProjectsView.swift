@@ -1,0 +1,290 @@
+import AppKit
+import MacPulseCore
+import SwiftUI
+
+struct ProjectsView: View {
+    let model: ProjectsViewModel
+    @State private var removeTarget: DevProject?
+    @AppStorage("projects.sidebarWidth") private var sidebarWidth = 250.0
+    @AppStorage("projects.terminalHeight") private var terminalHeight = 240.0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // The tabs share the title bar's line with the window buttons.
+            tabBar
+
+            if let message = model.errorMessage {
+                errorBanner(message)
+            }
+
+            Rectangle()
+                .fill(Theme.divider)
+                .frame(height: 1)
+
+            if let project = model.selectedProject {
+                GeometryReader { proxy in
+                    // Always leave room for the file and terminal.
+                    let maximum = max(180, proxy.size.width - 360)
+
+                    HStack(spacing: 0) {
+                        if model.isSidebarVisible {
+                            ProjectSidebar(model: model, project: project) { removeTarget = project }
+                                .frame(width: min(sidebarWidth, maximum))
+                            ResizeHandle(kind: .width, size: $sidebarWidth, range: 180...maximum)
+                        }
+                        editorColumn(project)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            } else {
+                ProjectsEmptyState(
+                    icon: "folder.badge.plus",
+                    title: "Chưa có dự án",
+                    message: "Thêm thư mục dự án hoặc một thư mục rỗng để bắt đầu.",
+                    actionTitle: "Thêm dự án",
+                    action: chooseFolder
+                )
+            }
+        }
+        .background(Theme.windowBackground)
+        .background(ProjectShortcutMonitor(model: model))
+        .sheet(isPresented: Binding(
+            get: { model.isShowingShortcuts },
+            set: { model.isShowingShortcuts = $0 }
+        )) {
+            ShortcutsSheet { model.isShowingShortcuts = false }
+        }
+        .task {
+            model.refresh()
+            applyDebugHooks()
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+        ) { _ in
+            model.refresh()
+        }
+        .alert(
+            "Gỡ dự án khỏi danh sách?",
+            isPresented: Binding(
+                get: { removeTarget != nil },
+                set: { if !$0 { removeTarget = nil } }
+            ),
+            presenting: removeTarget
+        ) { project in
+            Button("Hủy", role: .cancel) {}
+            Button("Gỡ", role: .destructive) { model.remove(project.id) }
+        } message: { project in
+            Text("“\(project.name)” chỉ bị gỡ khỏi MacPulse và các terminal của dự án sẽ đóng. Thư mục trên máy vẫn còn nguyên." + runningWarning(project) + unsavedWarning(project))
+        }
+    }
+
+    private func runningWarning(_ project: DevProject) -> String {
+        let count = model.runningCommandCount(in: project.id)
+        return count > 0 ? " \(count) terminal đang chạy lệnh, các lệnh này sẽ bị dừng." : ""
+    }
+
+    private func unsavedWarning(_ project: DevProject) -> String {
+        let count = model.unsavedPaths(in: project.id).count
+        return count > 0 ? " \(count) file chưa lưu, thay đổi sẽ mất." : ""
+    }
+
+    // MARK: - Tabs
+
+    private var tabBar: some View {
+        HStack(spacing: 8) {
+            // Scroll only when the tabs do not fit, so "+" stays beside the last tab.
+            ViewThatFits(in: .horizontal) {
+                tabs
+                ScrollView(.horizontal, showsIndicators: false) { tabs }
+            }
+
+            IconButton(title: "Thêm dự án", icon: "plus") {
+                chooseFolder()
+            }
+
+            Spacer(minLength: 0)
+
+            IconButton(title: "Phím tắt", icon: "questionmark") {
+                model.isShowingShortcuts = true
+            }
+        }
+        .padding(.horizontal, 8)
+        // Centred on the window buttons, 14 points from the top.
+        .frame(height: 28)
+        .padding(.bottom, 4)
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 2) {
+            ForEach(model.projects) { project in
+                ProjectTab(
+                    project: project,
+                    isSelected: project.id == model.list.selectedID,
+                    onSelect: { model.select(project.id) },
+                    onRemove: { removeTarget = project }
+                )
+            }
+        }
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle")
+            Text(message).lineLimit(3)
+            Spacer(minLength: 8)
+            IconButton(title: "Đóng", icon: "xmark") {
+                model.errorMessage = nil
+            }
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(Theme.yellow)
+        .padding(.horizontal, 28)
+        .padding(.bottom, 10)
+    }
+
+    // MARK: - File viewer and terminal
+
+    private func editorColumn(_ project: DevProject) -> some View {
+        let isVisible = model.terminals(for: project.id).isVisible
+
+        return GeometryReader { proxy in
+            // Always leave some of the file visible above the panel.
+            let maximum = max(100, proxy.size.height - 120)
+
+            VStack(spacing: 0) {
+                viewer(project)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if isVisible {
+                    ResizeHandle(kind: .height, size: $terminalHeight, range: 100...maximum)
+                    TerminalPanel(model: model, project: project)
+                        .frame(height: min(terminalHeight, maximum))
+                } else {
+                    hiddenTerminalBar(project)
+                }
+            }
+        }
+        .task(id: project.id) { model.prepareTerminal(for: project) }
+    }
+
+    private func hiddenTerminalBar(_ project: DevProject) -> some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(Theme.divider)
+                .frame(height: 1)
+            HStack {
+                DetailActionButton(title: "Terminal (⌘J)", icon: "terminal") {
+                    model.toggleTerminal(for: project)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private func viewer(_ project: DevProject) -> some View {
+        if let path = model.selectedFile {
+            VStack(alignment: .leading, spacing: 0) {
+                EditorTabBar(model: model, project: project)
+
+                Rectangle()
+                    .fill(Theme.divider)
+                    .frame(height: 1)
+
+                EditorPathBar(model: model, project: project, path: path)
+                    .id(path)
+
+                fileContent(path)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            ProjectsEmptyState(
+                icon: "doc.text",
+                title: "Chưa chọn file",
+                message: "Chọn một file ở cây thư mục để xem nội dung."
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func fileContent(_ path: String) -> some View {
+        if FilePreview.isPreviewable(fileName: path) {
+            let url = URL(fileURLWithPath: path)
+            let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)
+            if let attributes {
+                FilePreviewView(url: url, modified: attributes[.modificationDate] as? Date)
+                    .id(path)
+                    .padding(8)
+            } else {
+                ProjectsEmptyState(icon: "questionmark.folder", title: "Không còn file này", message: path)
+            }
+        } else {
+            textContent(path)
+        }
+    }
+
+    @ViewBuilder
+    private func textContent(_ path: String) -> some View {
+        let document = model.documents[path]
+        switch document?.disk {
+        case .text(let saved) where SyntaxLanguage.isMarkdown(path)
+            && !model.showsMarkdownSource(path)
+            // Larger files would be slow to restyle on each key.
+            && saved.utf16.count <= 200_000:
+            MarkdownEditorView(text: document?.edited ?? saved) { model.edit(path, text: $0) }
+                .id(path)
+        case .text(let saved):
+            CodeTextView(
+                text: document?.edited ?? saved,
+                language: SyntaxLanguage.of(fileName: URL(fileURLWithPath: path).lastPathComponent)
+            ) { model.edit(path, text: $0) }
+                .id(path)
+        case .binary:
+            ProjectsEmptyState(
+                icon: "doc",
+                title: "Không xem được dạng văn bản",
+                message: "File này là file nhị phân hoặc không dùng mã UTF-8."
+            )
+        case .tooLarge(let bytes):
+            ProjectsEmptyState(
+                icon: "doc",
+                title: "File quá lớn",
+                message: "File \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) vượt giới hạn xem 1 MB."
+            )
+        case .unreadable(let reason):
+            ProjectsEmptyState(
+                icon: "exclamationmark.triangle",
+                title: "Không đọc được file",
+                message: reason
+            )
+        case nil:
+            ProgressView()
+                .controlSize(.small)
+        }
+    }
+
+    // MARK: - Actions
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Chọn thư mục dự án hoặc một thư mục rỗng"
+        panel.prompt = "Thêm dự án"
+        if panel.runModal() == .OK, let url = panel.url {
+            model.add(url)
+        }
+    }
+
+    private func applyDebugHooks() {
+        #if DEBUG
+        if let path = ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_SELECT"] {
+            model.reveal(relativePath: path)
+        }
+        #endif
+    }
+}

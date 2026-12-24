@@ -1,0 +1,269 @@
+import AppKit
+import MacPulseCore
+import Observation
+import SwiftTerm
+
+/// One shell, run by the terminal host so it outlives the app. The AppKit view
+/// is kept here, not by SwiftUI, so its scrollback survives switching tabs,
+/// projects or sidebar items.
+@MainActor
+@Observable
+final class TerminalSession: Identifiable {
+    let id: UUID
+    let title: String
+    let number: Int
+    private(set) var isExited = false
+
+    @ObservationIgnored let view: InputTrackingTerminalView
+    @ObservationIgnored private let previousOutput: String
+    @ObservationIgnored private var relay: TerminalViewRelay?
+
+    @ObservationIgnored private let startDirectory: String
+    @ObservationIgnored private let taskName: String?
+    /// The run button that opened this terminal.
+    @ObservationIgnored let runItemID: String?
+    /// 0 until the host has started the shell.
+    @ObservationIgnored private var shellPid: pid_t = 0
+    /// A task terminal with nothing left running, which ⌃C now closes.
+    private(set) var isAwaitingClose = false
+    /// Called when ⌃C should remove a task terminal.
+    @ObservationIgnored var onCloseRequested: (() -> Void)?
+    @ObservationIgnored private var idleWatch: Task<Void, Never>?
+    /// ⌃C has stopped a command here, so the next one may close at once.
+    @ObservationIgnored private var hasStoppedCommand = false
+
+    /// Starts a new shell. `previousOutput` is shown above it; its commands are
+    /// not rerun.
+    init(
+        metadata: TerminalMetadata,
+        directory: String,
+        previousOutput: String = "",
+        extraEnvironment: [String: String] = [:]
+    ) {
+        let environment = ProcessInfo.processInfo.environment
+        let shell = environment["SHELL"] ?? "/bin/zsh"
+        let shellName = URL(fileURLWithPath: shell).lastPathComponent
+
+        id = UUID()
+        number = metadata.number
+        taskName = metadata.taskName
+        runItemID = metadata.runItemID
+        title = metadata.taskName ?? "\(shellName) \(metadata.number)"
+        startDirectory = directory
+        self.previousOutput = previousOutput
+        view = Self.makeView()
+        connect()
+
+        var child = environment.merging(extraEnvironment) { $1 }
+        child["TERM"] = "xterm-256color"
+        child["COLORTERM"] = "truecolor"
+        if child["LANG"] == nil { child["LANG"] = "en_US.UTF-8" }
+
+        if !previousOutput.isEmpty {
+            view.feed(text: previousOutput.replacingOccurrences(of: "\n", with: "\r\n")
+                + "\r\n\u{1b}[2m— Hết phiên trước —\u{1b}[0m\r\n")
+        }
+
+        let size = view.terminalDimensions
+        let spec = TerminalSpec(
+            id: id,
+            metadata: metadata,
+            executable: shell,
+            // A leading dash makes it a login shell, so PATH matches Terminal.app.
+            arguments: ["-\(shellName)"],
+            environment: child,
+            directory: directory,
+            columns: size.cols,
+            rows: size.rows
+        )
+        do {
+            try TerminalConnection.shared.create(spec, for: self)
+        } catch {
+            failed(error.localizedDescription)
+        }
+    }
+
+    /// Shows a shell that kept running while the app was closed.
+    init(attachingTo info: TerminalInfo) {
+        let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        let shellName = URL(fileURLWithPath: shell).lastPathComponent
+
+        id = info.id
+        number = info.metadata.number
+        taskName = info.metadata.taskName
+        runItemID = info.metadata.runItemID
+        title = info.metadata.taskName ?? "\(shellName) \(info.metadata.number)"
+        startDirectory = info.directory
+        previousOutput = ""
+        shellPid = info.pid
+        view = Self.makeView()
+        connect()
+        // Its text is worth saving in case the computer restarts.
+        view.markUsed()
+        // Replayed at the size it was printed for, or lines wrap wrongly.
+        if let columns = info.columns, let rows = info.rows {
+            view.resize(cols: columns, rows: rows)
+        }
+        TerminalConnection.shared.attach(self)
+        if taskName != nil { watchForIdle() }
+    }
+
+    private static func makeView() -> InputTrackingTerminalView {
+        let view = InputTrackingTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
+        view.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        view.nativeBackgroundColor = NSColor(red: 0.06, green: 0.06, blue: 0.07, alpha: 1)
+        view.nativeForegroundColor = NSColor.white.withAlphaComponent(0.88)
+        return view
+    }
+
+    private func connect() {
+        let relay = TerminalViewRelay(id: id)
+        self.relay = relay
+        view.terminalDelegate = relay
+        view.onInterrupt = { [weak self] in self?.interrupt() ?? false }
+    }
+
+    // MARK: - From the host
+
+    func started(pid: pid_t) { shellPid = pid }
+
+    func receive(_ data: Data, isReplay: Bool) {
+        guard isReplay else { return view.feed(byteArray: [UInt8](data)[...]) }
+        // Old output asks the terminal questions that were answered at the
+        // time; answering again would type into the shell.
+        relay?.isReplaying = true
+        view.feed(byteArray: [UInt8](data)[...])
+        DispatchQueue.main.async { [relay] in relay?.isReplaying = false }
+    }
+
+    func hasExited() { isExited = true }
+
+    func failed(_ reason: String) {
+        view.feed(text: "\r\nKhông mở được terminal: \(reason)\r\n")
+        isExited = true
+    }
+
+    /// Typed into the shell, which stays open once the command ends.
+    func run(_ script: String) {
+        view.send(txt: script + "\n")
+        watchForIdle()
+    }
+
+    /// The shell takes a moment to start the command, so "nothing running" only
+    /// counts once it has lasted, and longer while no command has been seen.
+    private func watchForIdle() {
+        idleWatch?.cancel()
+        idleWatch = Task { [weak self] in
+            var checks = 0
+            var idleChecks = 0
+            var hasRun = false
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self else { return }
+                checks += 1
+                let isRunning = hasRunningCommand
+                hasRun = hasRun || isRunning
+                idleChecks = isRunning ? 0 : idleChecks + 1
+                // A command built into the shell never shows up as running.
+                let isAwaiting = idleChecks >= 2 && (hasRun || checks >= 6)
+                if isAwaiting != isAwaitingClose { isAwaitingClose = isAwaiting }
+            }
+        }
+    }
+
+    /// ⌃C in a task terminal: it only stops a running command, and closes the
+    /// terminal once nothing is running. Returns true when it closed it.
+    private func interrupt() -> Bool {
+        guard taskName != nil else { return false }
+        if hasRunningCommand {
+            hasStoppedCommand = true
+            return false
+        }
+        guard isAwaitingClose || hasStoppedCommand else { return false }
+        onCloseRequested?()
+        return true
+    }
+
+    var savedState: AppState.Terminal {
+        let current = !isExited && shellPid > 1 ? ProcessWorkingDirectory.of(shellPid) : nil
+        let text = String(decoding: view.getBufferAsData(kind: .normal, encoding: .utf8), as: UTF8.self)
+        return AppState.Terminal(
+            number: number,
+            directory: current ?? startDirectory,
+            // Without input there is only a new prompt, which would pile up on every launch.
+            output: view.hasInput ? TerminalTranscript.trimmed(text) : previousOutput,
+            title: taskName
+        )
+    }
+
+    var hasRunningCommand: Bool {
+        !isExited && shellPid > 1 && ChildProcesses.exist(of: shellPid)
+    }
+
+    /// Ends the shell. Quitting the app does not.
+    func close() {
+        idleWatch?.cancel()
+        TerminalConnection.shared.close(id)
+    }
+}
+
+final class InputTrackingTerminalView: TerminalView {
+    private(set) var hasInput = false
+    var onInterrupt: (() -> Bool)?
+
+    func markUsed() { hasInput = true }
+
+    /// Told about each key before the terminal gets it, because SwiftTerm sends
+    /// typed input straight to the process, past anything that can be overridden.
+    /// Returns true when the key was used up and must not reach the terminal.
+    func willType(_ event: NSEvent) -> Bool {
+        hasInput = true
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if flags == .control, event.charactersIgnoringModifiers?.lowercased() == "c" {
+            // A held key must not close what it has just stopped.
+            return !event.isARepeat && onInterrupt?() == true
+        }
+        return false
+    }
+}
+
+/// Sends what the view produces to the shell.
+@MainActor
+private final class TerminalViewRelay: TerminalViewDelegate {
+    private let id: UUID
+    var isReplaying = false
+
+    init(id: UUID) { self.id = id }
+
+    func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        guard !isReplaying else { return }
+        TerminalConnection.shared.input(id, Data(data))
+    }
+
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        TerminalConnection.shared.resize(id, columns: newCols, rows: newRows)
+    }
+
+    func clipboardCopy(source: TerminalView, content: Data) {
+        guard !isReplaying, let text = String(data: content, encoding: .utf8) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    func setTerminalTitle(source: TerminalView, title: String) {}
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    func scrolled(source: TerminalView, position: Double) {}
+    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
+/// The terminals of one project.
+struct ProjectTerminals {
+    var sessions: [TerminalSession] = []
+    var activeID: UUID?
+    var isVisible = true
+    var nextNumber = 1
+
+    var active: TerminalSession? {
+        sessions.first { $0.id == activeID }
+    }
+}

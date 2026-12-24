@@ -1,0 +1,79 @@
+import Foundation
+
+/// A folder the user pinned in the Projects screen. Only the reference is stored;
+/// the folder itself is never modified or removed by the app.
+public struct DevProject: Codable, Identifiable, Hashable, Sendable {
+    public let id: UUID
+    public let path: String
+
+    public init(id: UUID = UUID(), path: String) {
+        self.id = id
+        self.path = path
+    }
+
+    public var name: String { URL(fileURLWithPath: path).lastPathComponent }
+    public var url: URL { URL(fileURLWithPath: path, isDirectory: true) }
+}
+
+public struct DevProjectList: Codable, Equatable, Sendable {
+    public var projects: [DevProject]
+    public var selectedID: UUID?
+
+    public init(projects: [DevProject] = [], selectedID: UUID? = nil) {
+        self.projects = projects
+        self.selectedID = selectedID
+    }
+
+    /// Adds the folder, or selects the existing entry if it is already listed.
+    public mutating func add(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        if let existing = projects.first(where: { $0.path == path }) {
+            selectedID = existing.id
+            return
+        }
+        let project = DevProject(path: path)
+        projects.append(project)
+        selectedID = project.id
+    }
+
+    /// Removes the entry only. Selection moves to the neighbouring tab.
+    public mutating func remove(_ id: UUID) {
+        guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        projects.remove(at: index)
+        if selectedID == id {
+            selectedID = projects.isEmpty ? nil : projects[min(index, projects.count - 1)].id
+        }
+    }
+}
+
+/// Persists the list as JSON. It lives in Application Support rather than Caches
+/// because macOS may purge Caches, and the list must only shrink when the user removes a tab.
+public struct DevProjectStore: Sendable {
+    public let fileURL: URL
+
+    public init(fileURL: URL = DevProjectStore.defaultFileURL) {
+        self.fileURL = fileURL
+    }
+
+    public static var defaultFileURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/MacPulse/projects.json")
+    }
+
+    /// A missing file is an empty list. An unreadable or corrupt file throws, so
+    /// the caller can avoid overwriting it.
+    public func load() throws -> DevProjectList {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            return DevProjectList()
+        }
+        return try JSONDecoder().decode(DevProjectList.self, from: Data(contentsOf: fileURL))
+    }
+
+    public func save(_ list: DevProjectList) throws {
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try JSONEncoder().encode(list).write(to: fileURL, options: .atomic)
+    }
+}

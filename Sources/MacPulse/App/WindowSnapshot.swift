@@ -1,0 +1,53 @@
+#if DEBUG
+import AppKit
+import Foundation
+
+/// Development-only hook used to inspect the rendered window without Screen
+/// Recording permission. Activate with MACPULSE_SNAPSHOT_PATH=/path/to/file.png.
+@MainActor
+enum WindowSnapshot {
+    static func install() {
+        guard let path = ProcessInfo.processInfo.environment["MACPULSE_SNAPSHOT_PATH"] else {
+            return
+        }
+
+        let delay = ProcessInfo.processInfo.environment["MACPULSE_SNAPSHOT_DELAY"]
+            .flatMap(Double.init) ?? 2.5
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            capture(to: path)
+            NSApp.terminate(nil)
+        }
+    }
+
+    private static func capture(to path: String) {
+        let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible })
+        guard let window, let view = window.contentView
+        else {
+            return
+        }
+
+        let environment = ProcessInfo.processInfo.environment
+        if let width = environment["MACPULSE_SNAPSHOT_WIDTH"].flatMap(Double.init),
+           let height = environment["MACPULSE_SNAPSHOT_HEIGHT"].flatMap(Double.init) {
+            window.setContentSize(NSSize(width: width, height: height))
+            window.layoutIfNeeded()
+        }
+
+        view.displayIfNeeded()
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0,
+              let representation = view.bitmapImageRepForCachingDisplay(in: bounds)
+        else {
+            return
+        }
+
+        view.cacheDisplay(in: bounds, to: representation)
+        guard let data = representation.representation(using: .png, properties: [:]) else {
+            return
+        }
+
+        try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+    }
+}
+#endif
