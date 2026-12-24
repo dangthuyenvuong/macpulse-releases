@@ -18,6 +18,7 @@ struct RootView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .overlay(alignment: .bottomTrailing) { UpdateBanner() }
         .background(Theme.windowBackground)
         .background(WindowCloseGuard())
         .background(TitleBarDoubleClick())

@@ -54,6 +54,7 @@ bundle: build
 	# Only sandboxed apps use Sparkle's XPC services.
 	rm -rf "$(SPARKLE)/XPCServices" "$(SPARKLE)/Versions/B/XPCServices"
 	cp Support/Info.plist "$(CONTENTS)/Info.plist"
+	cp Support/AppIcon.icns "$(CONTENTS)/Resources/"
 	$(PLIST) -c 'Set :CFBundleShortVersionString $(VERSION)' -c 'Set :CFBundleVersion $(VERSION)' "$(CONTENTS)/Info.plist"
 ifeq ($(UPDATES),1)
 	@test -n "$(UPDATE_PUBLIC_KEY)" || { echo "No update key. Run: make update-key"; exit 1; }

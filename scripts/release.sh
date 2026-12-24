@@ -61,13 +61,10 @@ fi
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$STAGE/$ZIP"
 [[ -z "${NOTES:-}" ]] || cp "$NOTES" "$STAGE/MacPulse-$VERSION.md"
 
-# Installs older than x.y.0 are asked first; patch releases install on their own.
-FLOOR="${VERSION%.*}.0"
 .build/artifacts/sparkle/Sparkle/bin/generate_appcast \
     --account "$KEY_ACCOUNT" \
     ${ED_KEY_FILE:+--ed-key-file "$ED_KEY_FILE"} \
     --download-url-prefix "https://github.com/$RELEASE_REPO/releases/download/$TAG/" \
-    --major-version "$FLOOR" \
     --maximum-deltas 0 \
     --embed-release-notes \
     "$STAGE"

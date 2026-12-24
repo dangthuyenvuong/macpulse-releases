@@ -8,6 +8,8 @@
 	<string>MacPulse</string>
 	<key>CFBundleExecutable</key>
 	<string>MacPulse</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.spacedev.macpulse</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -35,7 +37,7 @@
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
 	<key>SUScheduledCheckInterval</key>
-	<integer>21600</integer>
+	<integer>3600</integer>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
 </dict>
