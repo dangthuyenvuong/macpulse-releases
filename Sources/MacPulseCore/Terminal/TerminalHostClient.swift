@@ -62,6 +62,8 @@ public final class TerminalHostClient: @unchecked Sendable {
 
     public func create(_ spec: TerminalSpec) { send(TerminalWire.frame(.create(spec))) }
     public func attach(_ id: UUID) { send(TerminalWire.frame(.attach(id: id))) }
+    /// Forgets the output kept for replay.
+    public func clear(_ id: UUID) { send(TerminalWire.frame(.clear(id: id))) }
     public func close(_ id: UUID) { send(TerminalWire.frame(.close(id: id))) }
 
     public func resize(_ id: UUID, columns: Int, rows: Int) {

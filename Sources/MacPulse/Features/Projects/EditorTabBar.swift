@@ -69,6 +69,7 @@ private struct EditorTab: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isActive ? .isSelected : [])
+            .help(help)
             .accessibilityHint(isPreview ? "Đang xem tạm" : "")
 
             // A dot marks unsaved text until the pointer is over the tab.
@@ -78,6 +79,7 @@ private struct EditorTab: View {
                 iconSize: isDirty && !isHovered ? 7 : 8,
                 weight: .bold,
                 side: 18,
+                shortcut: isActive ? "⌘W" : nil,
                 action: onClose
             )
             .padding(.horizontal, 4)
@@ -94,6 +96,5 @@ private struct EditorTab: View {
             Rectangle().fill(Theme.divider).frame(width: 1)
         }
         .onHover { isHovered = $0 }
-        .help(help)
     }
 }

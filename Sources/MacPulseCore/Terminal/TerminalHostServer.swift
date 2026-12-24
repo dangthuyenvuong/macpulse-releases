@@ -222,6 +222,8 @@ public final class TerminalHostServer: @unchecked Sendable {
             resize(session, columns: columns, rows: rows)
         case .close(let id):
             end(id)
+        case .clear(let id):
+            sessions[id]?.history = Data()
         case .sessions, .created, .failed, .exited:
             break
         }

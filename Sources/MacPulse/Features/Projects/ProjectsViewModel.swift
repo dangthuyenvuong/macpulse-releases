@@ -110,6 +110,7 @@ final class ProjectsViewModel {
         }
         restore(AppStateController.shared.state.projects)
         attachTerminals(closingUnlisted: listIsLoaded)
+        watchRunningCommands()
     }
 
     // MARK: - Restore
@@ -135,6 +136,21 @@ final class ProjectsViewModel {
         }
     }
 
+    /// Keeps the running marks on terminal and project tabs current.
+    private func watchRunningCommands() {
+        Task { [weak self] in
+            while let self {
+                terminalsByProject.values.flatMap(\.sessions).forEach { $0.refreshRunning() }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// How many of a project's terminals are marked as running a command.
+    func runningTerminalCount(in projectID: UUID) -> Int {
+        terminals(for: projectID).sessions.filter(\.isRunning).count
+    }
+
     /// Shows the shells that kept running while the app was closed. Those of a
     /// project no longer listed are ended.
     private func attachTerminals(closingUnlisted: Bool) {
@@ -155,6 +171,7 @@ final class ProjectsViewModel {
             // The order they were opened in, whatever order the host lists them.
             for info in infos.sorted(by: { $0.metadata.number < $1.metadata.number }) {
                 let session = TerminalSession(attachingTo: info)
+                session.rename(saved?.names?[info.id.uuidString] ?? "")
                 watchClose(of: session, in: projectID)
                 state.sessions.append(session)
             }
@@ -210,6 +227,9 @@ final class ProjectsViewModel {
         // These count task terminals too, which the host may bring back.
         saved.activeNumber = terminals.active?.number
         saved.showsPanel = terminals.isVisible && !live.isEmpty
+        saved.names = Dictionary(uniqueKeysWithValues: live.compactMap { session in
+            session.customName.map { (session.id.uuidString, $0) }
+        })
         return saved
     }
 
@@ -222,11 +242,13 @@ final class ProjectsViewModel {
 
         var state = ProjectTerminals()
         state.sessions = saved.sessions.map {
-            TerminalSession(
+            let session = TerminalSession(
                 metadata: TerminalMetadata(projectID: project.id, number: $0.number),
                 directory: isDirectory($0.directory) ? $0.directory : home,
                 previousOutput: $0.output
             )
+            session.rename($0.name ?? "")
+            return session
         }
         let active = saved.activeIndex.flatMap { state.sessions.indices.contains($0) ? $0 : nil }
         state.activeID = state.sessions.isEmpty ? nil : state.sessions[active ?? 0].id
@@ -424,8 +446,8 @@ final class ProjectsViewModel {
                 guard let configurations = runConfigurations[folder.path] else { continue }
                 // A workspace adds the folder to the title of its task terminals.
                 let suffix = project.isWorkspace ? " · \(folder.name)" : ""
-                guard session.title.hasSuffix(suffix),
-                      let appearance = configurations.appearance(ofTask: String(session.title.dropLast(suffix.count)))
+                guard let name = session.taskName, name.hasSuffix(suffix),
+                      let appearance = configurations.appearance(ofTask: String(name.dropLast(suffix.count)))
                 else { continue }
                 session.show(appearance)
                 break
@@ -506,7 +528,7 @@ final class ProjectsViewModel {
     func availableRunItems(in project: DevProject) -> [RunItem] {
         let sessions = terminals(for: project.id).sessions
         let opened = Set(sessions.compactMap(\.runItemID))
-        let taskNames = Set(sessions.filter { $0.runItemID != nil }.map(\.title))
+        let taskNames = Set(sessions.filter { $0.runItemID != nil }.compactMap(\.taskName))
         return folders(of: project).flatMap { folder in
             (runConfigurations[folder.path]?.items ?? []).compactMap { item -> RunItem? in
                 var item = item
@@ -578,7 +600,7 @@ final class ProjectsViewModel {
             }
             let title = terminalTitle(command.name, folder: folder, in: project)
             let existing = terminals(for: project.id).sessions.first {
-                $0.runItemID != nil && $0.title == title
+                $0.runItemID != nil && $0.taskName == title
             }
             // A part that is already running, such as the server, is not started
             // twice; a finished one gives up its terminal to the new run.
@@ -642,10 +664,13 @@ final class ProjectsViewModel {
                 continue
             }
             guard let command = commands.first(where: {
-                terminalTitle($0.name, folder: prefix, in: project) == session.title
+                terminalTitle($0.name, folder: prefix, in: project) == session.taskName
             }) else { continue }
+            let title = session.taskName ?? session.title
+            let customName = session.customName
             closeTerminal(session.id, in: project.id)
-            start(command, title: session.title, itemID: itemID, in: project)
+            start(command, title: title, itemID: itemID, in: project)
+            terminals(for: project.id).active?.rename(customName ?? "")
             return
         }
         TerminalConfirmation.cannotRun(session.title, reason: "Task này không còn trong tasks.json.")
@@ -660,8 +685,22 @@ final class ProjectsViewModel {
         terminalsByProject[id]?.activeID = session.id
     }
 
+    /// Selects a terminal and opens the panel if it is hidden.
+    func showTerminal(_ id: UUID, in projectID: UUID) {
+        selectTerminal(id, in: projectID)
+        terminalsByProject[projectID]?.isVisible = true
+    }
+
     func selectTerminal(_ id: UUID, in projectID: UUID) {
         terminalsByProject[projectID]?.activeID = id
+    }
+
+    /// Asks first when a command would be stopped.
+    func requestCloseTerminals(except keptID: UUID, in projectID: UUID) {
+        let others = terminals(for: projectID).sessions.filter { $0.id != keptID }
+        guard TerminalConfirmation.closeTerminals(others) else { return }
+        selectTerminal(keptID, in: projectID)
+        others.forEach { closeTerminal($0.id, in: projectID) }
     }
 
     func closeTerminal(_ id: UUID, in projectID: UUID) {

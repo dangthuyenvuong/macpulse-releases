@@ -16,7 +16,7 @@ struct ProviderSkillsPane: View {
 
                 IconButton(
                     title: "Tạo skill mới", icon: "plus", iconSize: 12,
-                    tint: .white, side: 32, action: onCreate
+                    tint: .white, side: 32, shortcut: "⌘N", action: onCreate
                 )
                 .keyboardShortcut("n", modifiers: .command)
             }

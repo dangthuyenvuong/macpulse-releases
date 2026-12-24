@@ -122,11 +122,13 @@ struct DetailActionButton: View {
     var tint: Color = Theme.secondaryText
     var isEnabled = true
     var isIconOnly = false
+    /// Shown in the tooltip, not on the button.
+    var shortcut: String?
     let action: () -> Void
 
     var body: some View {
         if isIconOnly {
-            IconButton(title: title, icon: icon, tint: tint, side: 28, action: action)
+            IconButton(title: title, icon: icon, tint: tint, side: 28, shortcut: shortcut, action: action)
                 .disabled(!isEnabled)
         } else {
             labelled
@@ -156,6 +158,6 @@ struct DetailActionButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
-        .help(title)
+        .tooltip(title, shortcut: shortcut)
     }
 }

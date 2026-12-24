@@ -10,7 +10,13 @@ import SwiftTerm
 @Observable
 final class TerminalSession: Identifiable {
     let id: UUID
-    let title: String
+    /// The name the user gave it, if any.
+    private(set) var customName: String?
+    /// Whether its tab is showing the name field.
+    var isRenaming = false
+    /// Whether a command is running, as of the last check.
+    private(set) var isRunning = false
+    /// Orders and tells apart terminals; not part of the name.
     let number: Int
     private(set) var icon: String?
     private(set) var color: String?
@@ -22,7 +28,8 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var relay: TerminalViewRelay?
 
     @ObservationIgnored private let startDirectory: String
-    @ObservationIgnored private let taskName: String?
+    @ObservationIgnored let taskName: String?
+    @ObservationIgnored private let shellName: String
     /// The run button that opened this terminal.
     @ObservationIgnored let runItemID: String?
     /// 0 until the host has started the shell.
@@ -54,7 +61,7 @@ final class TerminalSession: Identifiable {
         group = metadata.group
         taskName = metadata.taskName
         runItemID = metadata.runItemID
-        title = metadata.taskName ?? "\(shellName) \(metadata.number)"
+        self.shellName = shellName
         startDirectory = directory
         self.previousOutput = previousOutput
         view = Self.makeView()
@@ -101,7 +108,7 @@ final class TerminalSession: Identifiable {
         group = info.metadata.group
         taskName = info.metadata.taskName
         runItemID = info.metadata.runItemID
-        title = info.metadata.taskName ?? "\(shellName) \(info.metadata.number)"
+        self.shellName = shellName
         startDirectory = info.directory
         previousOutput = ""
         shellPid = info.pid
@@ -139,6 +146,22 @@ final class TerminalSession: Identifiable {
         icon = appearance.icon
         color = appearance.color
         group = appearance.group
+    }
+
+    var title: String { customName ?? taskName ?? shellName }
+
+    /// An empty name goes back to the default one.
+    func rename(_ name: String) {
+        let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+        customName = name.isEmpty || name == (taskName ?? shellName) ? nil : name
+    }
+
+    /// Empties the screen and scrollback, and what the host would replay.
+    func clear() {
+        view.feed(text: "\u{1b}[H\u{1b}[2J\u{1b}[3J")
+        TerminalConnection.shared.clear(id)
+        // Asks an idle shell to draw its prompt again.
+        if !isExited, !hasRunningCommand { view.send([12]) }
     }
 
     // MARK: - From the host
@@ -210,12 +233,18 @@ final class TerminalSession: Identifiable {
             directory: current ?? startDirectory,
             // Without input there is only a new prompt, which would pile up on every launch.
             output: view.hasInput ? TerminalTranscript.trimmed(text) : previousOutput,
-            title: taskName
+            title: taskName,
+            name: customName
         )
     }
 
     var hasRunningCommand: Bool {
         !isExited && shellPid > 1 && ChildProcesses.exist(of: shellPid)
+    }
+
+    func refreshRunning() {
+        let running = hasRunningCommand
+        if running != isRunning { isRunning = running }
     }
 
     /// Ends the shell. Quitting the app does not.
@@ -228,6 +257,7 @@ final class TerminalSession: Identifiable {
 final class InputTrackingTerminalView: TerminalView {
     private(set) var hasInput = false
     var onInterrupt: (() -> Bool)?
+    var menuActions: TerminalMenuActions?
 
     func markUsed() { hasInput = true }
 

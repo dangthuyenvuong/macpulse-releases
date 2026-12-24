@@ -5,6 +5,8 @@ import SwiftUI
 struct ProjectTab: View {
     let project: DevProject
     let isSelected: Bool
+    /// Terminals running a command; idle ones do not count.
+    let runningCount: Int
     let onSelect: () -> Void
     let onRemove: () -> Void
     @State private var isHovered = false
@@ -21,6 +23,17 @@ struct ProjectTab: View {
                         .lineLimit(1)
                         .frame(maxWidth: 180)
                         .fixedSize(horizontal: true, vertical: false)
+                    if runningCount > 0 {
+                        Text("\(runningCount)")
+                            .font(.system(size: 8.5, weight: .bold).monospacedDigit())
+                            .foregroundStyle(Color.white)
+                            // A circle for one digit, a capsule for more.
+                            .padding(.horizontal, 3)
+                            .frame(minWidth: 13, minHeight: 13)
+                            .background(Color.green, in: Capsule())
+                            .help("\(runningCount) terminal đang chạy lệnh")
+                            .accessibilityLabel("\(runningCount) terminal đang chạy lệnh")
+                    }
                 }
                 .foregroundStyle(isSelected ? Color.white : Theme.secondaryText)
                 .padding(.leading, 10)
@@ -29,6 +42,7 @@ struct ProjectTab: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .help(project.path)
 
             IconButton(
                 title: "Gỡ khỏi danh sách", icon: "xmark", iconSize: 8, weight: .bold, side: 18,
@@ -43,7 +57,6 @@ struct ProjectTab: View {
                 .fill(isSelected ? Theme.cardBackgroundStrong : isHovered ? Theme.cardBackground : .clear)
         }
         .onHover { isHovered = $0 }
-        .help(project.path)
         .contextMenu {
             Button("Hiện trong Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([project.url])

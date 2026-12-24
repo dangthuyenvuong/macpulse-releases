@@ -18,10 +18,10 @@ struct TerminalPanel: View {
                 Spacer(minLength: 8)
                 RunMenu(model: model, project: project)
 
-                IconButton(title: "Terminal mới", icon: "plus") {
+                IconButton(title: "Terminal mới", icon: "plus", shortcut: "⌃⇧`") {
                     model.newTerminal(in: project)
                 }
-                IconButton(title: "Ẩn terminal (⌘J)", icon: "chevron.down") {
+                IconButton(title: "Ẩn terminal", icon: "chevron.down", shortcut: "⌘J") {
                     model.toggleTerminal(for: project)
                 }
             }
@@ -41,6 +41,8 @@ struct TerminalPanel: View {
                                 .frame(width: 1)
                         }
                         TerminalPane(
+                            model: model,
+                            project: project,
                             session: session,
                             isActive: session.id == terminals.activeID,
                             isSplit: shown.count > 1
@@ -86,13 +88,16 @@ struct RunAllButtons: View {
 }
 
 private struct TerminalPane: View {
+    let model: ProjectsViewModel
+    let project: DevProject
     let session: TerminalSession
     let isActive: Bool
     let isSplit: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHost(session: session, isActive: isActive)
+            TerminalHost(model: model, project: project, session: session, isActive: isActive)
+                .id(session.id)
                 .padding(.leading, 10)
                 .padding(.bottom, 4)
 
@@ -165,6 +170,10 @@ private struct TerminalList: View {
             isSelected: session.id == activeID,
             isFocused: model.focus == .terminal,
             onSelect: { model.selectTerminal(session.id, in: project.id) },
+            onNewTerminal: { model.newTerminal(in: project) },
+            onCloseOthers: clusters.joined().count < 2 ? nil : {
+                model.requestCloseTerminals(except: session.id, in: project.id)
+            },
             onRestart: restart,
             onClose: { close(session) },
             onCloseGroup: closeGroup
@@ -184,6 +193,8 @@ private struct TerminalRow: View {
     let isSelected: Bool
     let isFocused: Bool
     let onSelect: () -> Void
+    let onNewTerminal: () -> Void
+    let onCloseOthers: (() -> Void)?
     let onRestart: (() -> Void)?
     let onClose: () -> Void
     let onCloseGroup: (() -> Void)?
@@ -200,13 +211,22 @@ private struct TerminalRow: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(TaskIcon.color(session.color))
                 .frame(width: 16)
-            Text(session.isExited ? "\(session.title) (đã thoát)" : session.title)
-                .font(.system(size: 12))
-                .foregroundStyle(isSelected ? Color.white : Theme.secondaryText)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if session.isRenaming {
+                TerminalNameField(session: session)
+            } else {
+                Text(session.isExited ? "\(session.title) (đã thoát)" : session.title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(isSelected ? Color.white : Theme.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             Spacer(minLength: 0)
-            if session.isAwaitingClose {
+            if session.isRunning {
+                Circle()
+                    .fill(Theme.green)
+                    .frame(width: 6, height: 6)
+                    .help("Đang chạy lệnh")
+            } else if session.isAwaitingClose {
                 Image(systemName: "checkmark")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(Theme.tertiaryText)
@@ -226,11 +246,16 @@ private struct TerminalRow: View {
             : isHovered ? Theme.cardBackground : .clear)
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
+        .simultaneousGesture(TapGesture(count: 2).onEnded { session.isRenaming = true })
         .onHover { isHovered = $0 }
         .help(session.title)
         .contextMenu {
             if let onRestart { Button("Chạy lại", action: onRestart) }
+            Button("Đổi tên…") { session.isRenaming = true }
+            Button("Terminal mới", action: onNewTerminal)
+            Divider()
             Button("Đóng terminal", action: onClose)
+            if let onCloseOthers { Button("Đóng các terminal khác", action: onCloseOthers) }
             if let onCloseGroup { Button("Đóng cả nhóm", action: onCloseGroup) }
         }
         .accessibilityElement(children: .contain)
@@ -239,7 +264,166 @@ private struct TerminalRow: View {
     }
 }
 
+/// The terminal tabs of the bar that stands in for the hidden panel.
+struct TerminalChips: View {
+    let model: ProjectsViewModel
+    let project: DevProject
+
+    var body: some View {
+        let terminals = model.terminals(for: project.id)
+
+        HStack(spacing: terminals.isVisible ? 2 : 6) {
+            ForEach(terminals.sessions) { session in
+                TerminalChip(
+                    session: session,
+                    isSelected: terminals.isVisible && session.id == terminals.activeID,
+                    isFocused: model.focus == .terminal,
+                    isBoxed: !terminals.isVisible,
+                    onSelect: { model.showTerminal(session.id, in: project.id) },
+                    onClose: { close(session) }
+                )
+                .contextMenu {
+                    Button("Đổi tên…") { session.isRenaming = true }
+                    Button("Terminal mới") { model.newTerminal(in: project) }
+                    Divider()
+                    Button("Đóng terminal") { close(session) }
+                    Button("Đóng các terminal khác") {
+                        model.requestCloseTerminals(except: session.id, in: project.id)
+                    }
+                    .disabled(terminals.sessions.count < 2)
+                }
+            }
+        }
+    }
+
+    private func close(_ session: TerminalSession) {
+        if TerminalConfirmation.closeTerminal(session) {
+            model.closeTerminal(session.id, in: project.id)
+        }
+    }
+}
+
+private struct TerminalChip: View {
+    let session: TerminalSession
+    let isSelected: Bool
+    let isFocused: Bool
+    /// Drawn like the Terminal button it sits beside while the panel is hidden.
+    let isBoxed: Bool
+    let onSelect: () -> Void
+    let onClose: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if session.isRenaming {
+                TerminalNameField(session: session)
+            } else {
+                Button(action: onSelect) {
+                    HStack(spacing: 5) {
+                        if session.isRunning {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 7, height: 7)
+                                .frame(width: 12)
+                        } else {
+                            Image(systemName: "terminal")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .frame(width: 12)
+                        }
+                        Text(session.isExited ? "\(session.title) (đã thoát)" : session.title)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isSelected ? Color.white : Theme.secondaryText)
+                    .padding(.leading, 8)
+                    .frame(height: isBoxed ? 28 : 24)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityValue(session.isRunning ? "Đang chạy lệnh" : "")
+                .simultaneousGesture(TapGesture(count: 2).onEnded { session.isRenaming = true })
+            }
+
+            IconButton(
+                title: "Đóng terminal", icon: "xmark", iconSize: 8, weight: .bold, side: 18,
+                // ⌘W closes only the terminal being used.
+                shortcut: isSelected ? "⌘W" : nil,
+                action: onClose
+            )
+            .padding(.horizontal, 2)
+            .opacity(isSelected || isHovered ? 1 : 0.35)
+            .accessibilityLabel("Đóng \(session.title)")
+        }
+        .background {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(fill)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.white.opacity(isBoxed ? 0.06 : 0), lineWidth: 1)
+        }
+        // The same blue line as the focused editor tab.
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(isSelected && isFocused ? Theme.selection : .clear)
+                .frame(height: 2)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .onHover { isHovered = $0 }
+    }
+
+    private var cornerRadius: CGFloat { isBoxed ? 7 : 6 }
+
+    private var fill: Color {
+        if isBoxed { return Color.white.opacity(isHovered ? 0.11 : 0.07) }
+        return isSelected ? Theme.cardBackgroundStrong : isHovered ? Theme.cardBackground : .clear
+    }
+}
+
+/// The tab's name while it is being changed. Return or clicking away keeps it,
+/// Escape drops it.
+private struct TerminalNameField: View {
+    let session: TerminalSession
+    @State private var name = ""
+    @State private var isDone = false
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField("", text: $name)
+            .textFieldStyle(.plain)
+            .font(.system(size: 11.5, weight: .medium))
+            .frame(width: 120, height: 20)
+            .padding(.horizontal, 4)
+            .background(Theme.cardBackground)
+            .overlay(Rectangle().stroke(Theme.selection, lineWidth: 1))
+            .padding(.leading, 4)
+            .focused($isFocused)
+            .onAppear {
+                name = session.title
+                // After the menu that asked has given focus back.
+                DispatchQueue.main.async { isFocused = true }
+            }
+            .onSubmit { finish(keeping: true) }
+            .onExitCommand { finish(keeping: false) }
+            .onChange(of: isFocused) { wasFocused, focused in
+                if wasFocused, !focused { finish(keeping: true, returnsFocus: false) }
+            }
+            .accessibilityLabel("Tên terminal")
+    }
+
+    private func finish(keeping: Bool, returnsFocus: Bool = true) {
+        guard !isDone else { return }
+        isDone = true
+        if keeping { session.rename(name) }
+        session.isRenaming = false
+        if returnsFocus { session.view.window?.makeFirstResponder(session.view) }
+    }
+}
+
 private struct TerminalHost: NSViewRepresentable {
+    let model: ProjectsViewModel
+    let project: DevProject
     let session: TerminalSession
     let isActive: Bool
 
@@ -252,6 +436,15 @@ private struct TerminalHost: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
         let terminal = session.view
+        terminal.menuActions = TerminalMenuActions(
+            rename: { [weak session] in session?.isRenaming = true },
+            newTerminal: { [weak model] in model?.newTerminal(in: project) },
+            clear: { [weak session] in session?.clear() },
+            close: { [weak model, weak session] in
+                guard let model, let session, TerminalConfirmation.closeTerminal(session) else { return }
+                model.closeTerminal(session.id, in: project.id)
+            }
+        )
         terminal.removeFromSuperview()
         terminal.frame = container.bounds
         terminal.autoresizingMask = [.width, .height]

@@ -13,7 +13,7 @@ enum ProjectFocusRegion {
         var view = responder as? NSView
         while let current = view {
             if current === explorer { return .explorer }
-            if current is LocalProcessTerminalView { return .terminal }
+            if current is InputTrackingTerminalView { return .terminal }
             if current.identifier == editorIdentifier { return .editor }
             view = current.superview
         }

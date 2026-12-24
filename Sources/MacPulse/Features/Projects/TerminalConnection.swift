@@ -41,6 +41,8 @@ final class TerminalConnection {
     func input(_ id: UUID, _ data: Data) { client?.input(id, data) }
     func resize(_ id: UUID, columns: Int, rows: Int) { client?.resize(id, columns: columns, rows: rows) }
 
+    func clear(_ id: UUID) { client?.clear(id) }
+
     func close(_ id: UUID) {
         sessions[id] = nil
         client?.close(id)
