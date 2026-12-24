@@ -104,6 +104,13 @@ struct ProjectsView: View {
 
             Spacer(minLength: 0)
 
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                Text("v\(version)")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Theme.tertiaryText)
+                    .help("Phiên bản MacPulse đang chạy")
+            }
+
             IconButton(title: "Phím tắt", icon: "questionmark") {
                 model.isShowingShortcuts = true
             }

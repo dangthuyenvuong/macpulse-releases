@@ -4,10 +4,11 @@
 
 - Dùng [Sparkle](https://sparkle-project.org). Feed là `appcast.xml` đính kèm bản mới nhất trên
   `github.com/dangthuyenvuong/macpulse-releases` (repo công khai, chỉ chứa bản phát hành).
-- App kiểm tra khi mở và mỗi 6 giờ; menu **MacPulse → Kiểm tra cập nhật…** kiểm tra ngay.
-- **Bản vá** (`0.2.0` → `0.2.3`): tự tải, cài khi thoát app. Thanh bên hiện nút xanh
-  "Khởi động lại để cập nhật" nếu muốn cài ngay.
-- **Bản nhỏ/lớn** (`0.2.x` → `0.3.0` hoặc `1.0.0`): hỏi trước khi tải và cài.
+- App kiểm tra khi mở và mỗi 1 giờ; menu **MacPulse → Kiểm tra cập nhật…** kiểm tra ngay.
+- Mọi bản (vá, nhỏ, lớn) đều tự tải.
+  - Tải xong trong 30 giây đầu sau khi mở: cài ngay và tự mở lại.
+  - Muộn hơn: hiện thông báo có nút **Bỏ qua** và **Cập nhật**. Bỏ qua thì bản mới được cài khi
+    thoát app; thanh bên vẫn giữ nút xanh để cài ngay.
 - Khởi động lại đi qua hộp xác nhận thoát như bình thường (terminal đang chạy lệnh, file chưa lưu),
   và trạng thái được khôi phục.
 - Bản tải phải có chữ ký EdDSA khớp khoá công khai nhúng trong app; sai thì không cài.
