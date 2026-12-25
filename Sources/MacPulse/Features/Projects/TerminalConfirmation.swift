@@ -1,4 +1,5 @@
 import AppKit
+import MacPulseCore
 import SwiftUI
 
 /// Asks before anything that would lose work: closing a terminal with a command
@@ -28,7 +29,14 @@ enum TerminalConfirmation {
 
     static func quit() -> Bool {
         let model = ProjectsViewModel.shared
-        var unsaved = model.unsavedPaths()
+        var unsaved = model.unsavedPaths().filter { TableRef(path: $0) == nil }
+        // Edits to database rows are not kept across launches.
+        let tables = model.unsavedPaths().count - unsaved.count
+        if !quitConfirmed, tables > 0, !ask(
+            title: "Thoát MacPulse?",
+            message: "\(tables) bảng có thay đổi chưa lưu vào database. Các thay đổi này sẽ mất.",
+            action: "Thoát không lưu"
+        ) { return false }
         if !unsaved.isEmpty, AppStateController.shared.save() { unsaved = [] }
         guard !quitConfirmed, !unsaved.isEmpty else { return true }
 
@@ -47,6 +55,13 @@ enum TerminalConfirmation {
     static func closeFile(_ name: String) -> SaveChoice {
         askToSave(title: "Lưu thay đổi của “\(name)”?",
                   message: "Nếu không lưu, thay đổi sẽ mất.", save: "Lưu", discard: "Không lưu")
+    }
+
+    static func runLine(_ line: String) -> Bool {
+        ask(title: "Chỉ chạy dòng này?",
+            message: "Câu lệnh có vẻ còn tiếp ở dòng khác, chạy riêng dòng này có thể sửa hoặc xóa nhiều hơn ý bạn. "
+                + "Muốn chạy cả câu, hãy bôi đen nó.\n\n\(line.prefix(300))",
+            action: "Chạy dòng này")
     }
 
     static func overwrite(_ name: String) -> Bool {

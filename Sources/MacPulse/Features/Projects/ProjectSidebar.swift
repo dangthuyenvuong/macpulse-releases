@@ -3,7 +3,7 @@ import MacPulseCore
 import SwiftUI
 
 enum ProjectSidebarMode: String {
-    case explorer, claude, sourceControl
+    case explorer, claude, sourceControl, database
 }
 
 /// The explorer on the left of a project: view tabs with actions, then the file tree.
@@ -19,6 +19,8 @@ struct ProjectSidebar: View {
 
             if model.showsClaude {
                 ClaudeSidebar(model: model, project: project, reload: claudeReload)
+            } else if model.sidebarMode == .database {
+                DatabaseSidebar(model: model, project: project)
             } else if model.sidebarMode == .sourceControl, model.directoryErrors[project.path] == nil {
                 SourceControlSidebar(model: model, project: project)
             } else if let error = model.directoryErrors[project.path] {
@@ -59,6 +61,7 @@ struct ProjectSidebar: View {
             viewTab("Explorer", icon: "folder", shortcut: "⇧⌘E", mode: .explorer)
             viewTab("Source Control", icon: "arrow.triangle.branch", shortcut: "⌃⇧G", mode: .sourceControl)
                 .overlay(alignment: .topTrailing) { changeBadge }
+            viewTab("Database", icon: "cylinder.split.1x2", mode: .database)
             viewTab("Chat AI", icon: "sparkles", mode: .claude)
             Spacer()
             if model.showsClaude {
@@ -72,6 +75,10 @@ struct ProjectSidebar: View {
                 headerButton("Chat mới", icon: "plus.bubble") { model.newClaudeChat(in: project) }
                     .disabled(project.claudeProject == nil)
                 headerButton("Làm mới", icon: "arrow.clockwise") { claudeReload += 1 }
+            } else if model.sidebarMode == .database {
+                headerButton("Kết nối mới", icon: "plus") {
+                    model.newDatabaseConnection(in: project)
+                }
             } else if model.sidebarMode == .sourceControl {
                 headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
             } else {

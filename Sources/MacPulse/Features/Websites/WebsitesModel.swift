@@ -39,6 +39,26 @@ final class WebsitesModel {
         save()
     }
 
+    /// Pins a ready-made site, or returns the one already pinned for its host.
+    /// Its icon is fetched afterwards, so the rail does not wait for the network.
+    func addPreset(_ preset: Website) -> UUID {
+        if let existing = websites.first(where: { $0.url.host == preset.url.host }) {
+            return existing.id
+        }
+        var website = preset
+        website.id = UUID()
+        add(website)
+        let id = website.id
+        Task {
+            guard let icon = try? await SiteScanner.scan(preset.url).icon,
+                  let index = websites.firstIndex(where: { $0.id == id })
+            else { return }
+            websites[index].icon = icon
+            save()
+        }
+        return id
+    }
+
     func remove(_ id: UUID) {
         pages.removeValue(forKey: id)?.close()
         websites.removeAll { $0.id == id }

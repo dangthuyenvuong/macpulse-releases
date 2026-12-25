@@ -155,13 +155,19 @@ struct SidebarView: View {
                 isActive: isShowingCreate
             ) { isShowingCreate.toggle() }
             .popover(isPresented: $isShowingCreate, arrowEdge: .trailing) {
-                CreateMenu {
-                    isShowingCreate = false
-                    AddWebsiteWindow.show { website in
-                        websites.add(website)
-                        selection = .website(website.id)
+                CreateMenu(
+                    onWebsite: {
+                        isShowingCreate = false
+                        AddWebsiteWindow.show { website in
+                            websites.add(website)
+                            selection = .website(website.id)
+                        }
+                    },
+                    onWorkManagement: {
+                        isShowingCreate = false
+                        selection = .website(websites.addPreset(.workManagement))
                     }
-                }
+                )
             }
             .padding(.bottom, 12)
         }
@@ -188,7 +194,7 @@ struct SidebarView: View {
 
 private struct CreateMenu: View {
     let onWebsite: () -> Void
-    @State private var isHovered = false
+    let onWorkManagement: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -196,33 +202,62 @@ private struct CreateMenu: View {
                 .font(.system(size: 14, weight: .bold))
                 .padding(.horizontal, 10)
 
-            Button(action: onWebsite) {
-                HStack(spacing: 12) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(Theme.iconBlue.opacity(0.75), in: Circle())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Website")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("Thêm một trang web làm ứng dụng")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Theme.secondaryText)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(isHovered ? Theme.cardBackgroundStrong : .clear, in: RoundedRectangle(cornerRadius: 8))
-                .contentShape(Rectangle())
+            VStack(spacing: 2) {
+                CreateMenuRow(
+                    title: "Website",
+                    detail: "Thêm một trang web làm ứng dụng",
+                    icon: "globe",
+                    color: Theme.iconBlue,
+                    action: onWebsite
+                )
+                CreateMenuRow(
+                    title: Website.workManagement.name,
+                    detail: "SpaceDev ERP, đăng nhập Google qua trình duyệt",
+                    icon: "checklist",
+                    color: .green,
+                    action: onWorkManagement
+                )
             }
-            .buttonStyle(.plain)
-            .onHover { isHovered = $0 }
         }
         .padding(8)
         .padding(.top, 6)
         .frame(width: 300)
+    }
+}
+
+private struct CreateMenuRow: View {
+    let title: String
+    let detail: String
+    let icon: String
+    let color: Color
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(color.opacity(0.75), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(detail)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(isHovered ? Theme.cardBackgroundStrong : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }
 

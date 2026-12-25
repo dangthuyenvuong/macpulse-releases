@@ -21,7 +21,11 @@ enum WindowSnapshot {
     }
 
     private static func capture(to path: String) {
-        let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible })
+        var window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible })
+        // The connection form is a panel of its own.
+        if ProcessInfo.processInfo.environment["MACPULSE_DATABASE_SHEET"] != nil {
+            window = NSApp.windows.first { $0 is NSPanel && $0.isVisible } ?? window
+        }
         guard let window, let view = window.contentView
         else {
             return

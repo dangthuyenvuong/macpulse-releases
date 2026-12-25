@@ -1,4 +1,5 @@
 import AppKit
+import MacPulseDatabase
 import Foundation
 import MacPulseCore
 import Observation
@@ -63,6 +64,16 @@ final class ProjectsViewModel {
     @ObservationIgnored private weak var responderBeforeQuickOpen: NSResponder?
     /// Files shown in each project since launch, the latest first.
     @ObservationIgnored private var recentFiles: [UUID: [String]] = [:]
+    var isScriptPanelVisible = true
+    /// The terminal was asked for while a table is open.
+    var prefersTerminal = false
+    @ObservationIgnored private(set) lazy var scripts = ScriptModel(
+        folder: store.fileURL.deletingLastPathComponent().appendingPathComponent("scripts")
+    )
+    /// Saved beside the projects list, so a test list has its own connections.
+    @ObservationIgnored private(set) lazy var databases = DatabaseModel(store: DatabaseStore(
+        fileURL: store.fileURL.deletingLastPathComponent().appendingPathComponent("databases.json")
+    ))
     /// Which view the left column shows.
     var sidebarMode = ProjectsViewModel.savedSidebarMode() {
         didSet {
@@ -164,7 +175,12 @@ final class ProjectsViewModel {
             }
             let drafts = state.drafts ?? [:]
             // A tab with unsaved text stays even if its file is gone.
-            tabs.keep { drafts[$0] != nil || FileManager.default.fileExists(atPath: $0) }
+            tabs.keep { path in
+                if let table = TableRef(path: path) {
+                    return databases.connection(table.connectionID) != nil
+                }
+                return drafts[path] != nil || FileManager.default.fileExists(atPath: path)
+            }
             for (path, draft) in drafts where tabs.paths.contains(path) {
                 documents[path] = ProjectDocument(disk: .text(draft.base), edited: draft.text)
             }
@@ -172,6 +188,8 @@ final class ProjectsViewModel {
             selections[project.id] = state.selection
             pendingTerminals[project.id] = state.terminals
             git.messages.merge(state.commitMessages ?? [:]) { current, _ in current }
+            databases.expanded.formUnion(state.databaseExpanded ?? [])
+            databases.diagrams.merge(state.diagrams ?? [:]) { current, _ in current }
         }
     }
 
@@ -249,6 +267,14 @@ final class ProjectsViewModel {
                 }
             }
             if !messages.isEmpty { state.commitMessages = messages }
+            // Rows and diagrams are named after their connection.
+            let connections = databases.connections(of: project.id).map(\.id.uuidString)
+            let open = databases.expanded.filter { key in connections.contains { key.hasPrefix($0) } }
+            if !open.isEmpty { state.databaseExpanded = open.sorted() }
+            let diagrams = databases.diagrams.filter { path, _ in
+                TableRef(path: path).map { connections.contains($0.connectionID.uuidString) } == true
+            }
+            if !diagrams.isEmpty { state.diagrams = diagrams }
             result[project.id.uuidString] = state
         }
         return result
@@ -325,6 +351,11 @@ final class ProjectsViewModel {
     }
 
     var selectedFile: String? { tabs.active }
+
+    /// The active tab when it is a file, not a table.
+    private var activeFilePath: String? {
+        selectedFile.flatMap { TableRef(path: $0) == nil ? $0 : nil }
+    }
 
     /// The highlighted file or folder.
     var selection: String? {
@@ -435,6 +466,9 @@ final class ProjectsViewModel {
         terminalsByProject[id]?.sessions.forEach { $0.close() }
         terminalsByProject[id] = nil
         list.remove(id)
+        DatabaseConnectionWindow.close(ifFor: id)
+        databases.removeAll(of: id)
+        scripts.removeAll(of: id)
         expanded[id] = nil
         let closed = editors.removeValue(forKey: id)?.paths ?? []
         release(closed)
@@ -737,11 +771,14 @@ final class ProjectsViewModel {
             restoreTerminals(saved, in: project)
         } else {
             newTerminal(in: project)
+            // Opening the first shell was not asked for.
+            prefersTerminal = false
         }
     }
 
     /// Opens a shell in the panel, in `directory` when one is given.
     func newTerminal(in project: DevProject, directory: String? = nil) {
+        prefersTerminal = true
         // In a workspace, the folder being worked in; otherwise the first one.
         let selected = selections[project.id].flatMap { root(of: $0, in: project)?.path }
         guard let home = directory ?? selected ?? self.directory(of: project), isDirectory(home) else { return }
@@ -797,7 +834,7 @@ final class ProjectsViewModel {
         do {
             // Read again, so an edit made a moment ago counts.
             let commands = try loadConfigurations(home, in: project)
-                .commands(for: item, activeFile: selectedFile)
+                .commands(for: item, activeFile: activeFilePath)
             open(commands, itemID: item.id, folder: item.folder, in: project)
         } catch {
             TerminalConfirmation.cannotRun(item.name, reason: error.localizedDescription)
@@ -814,7 +851,7 @@ final class ProjectsViewModel {
     func runAllTasks(of folder: WorkspaceFolder, in project: DevProject) {
         do {
             let commands = try loadConfigurations(folder.path, in: project)
-                .commandsForAllTasks(activeFile: selectedFile)
+                .commandsForAllTasks(activeFile: activeFilePath)
             open(commands, itemID: "all:\(folder.path)",
                  folder: project.isWorkspace ? folder.path : nil, in: project)
         } catch {
@@ -888,13 +925,13 @@ final class ProjectsViewModel {
             let prefix = project.isWorkspace ? folder.path : nil
             let commands: [RunCommand]
             if itemID == "all:\(folder.path)" {
-                commands = (try? configurations.commandsForAllTasks(activeFile: selectedFile)) ?? []
+                commands = (try? configurations.commandsForAllTasks(activeFile: activeFilePath)) ?? []
             } else if let item = configurations.items.first(where: {
                 var item = $0
                 item.folder = prefix
                 return item.id == itemID
             }) {
-                commands = (try? configurations.commands(for: item, activeFile: selectedFile)) ?? []
+                commands = (try? configurations.commands(for: item, activeFile: activeFilePath)) ?? []
             } else {
                 continue
             }
@@ -922,6 +959,7 @@ final class ProjectsViewModel {
 
     /// Selects a terminal and opens the panel if it is hidden.
     func showTerminal(_ id: UUID, in projectID: UUID) {
+        prefersTerminal = true
         selectTerminal(id, in: projectID)
         terminalsByProject[projectID]?.isVisible = true
     }
@@ -1044,6 +1082,119 @@ final class ProjectsViewModel {
         recentFiles[id] = Array(([path] + paths).prefix(20))
     }
 
+    // MARK: - Database
+
+    func newDatabaseConnection(in project: DevProject) {
+        DatabaseConnectionWindow.show(projectID: project.id, editing: nil, model: databases)
+    }
+
+    /// Opens like a file: a preview tab until pinned.
+    func openTable(_ table: TableRef, pinned: Bool = false) {
+        guard let id = list.selectedID else { return }
+        git.closeDiff()
+        prefersTerminal = false
+        editors[id, default: EditorTabs()].open(table.path)
+        if pinned { editors[id]?.pin(table.path) }
+    }
+
+    /// The table whose script panel stands where the terminal is.
+    var scriptTable: TableRef? {
+        // The docked Claude window hides the table, and the terminal stays below it.
+        let claudeCovers = docksClaude && showsClaude && isSidebarVisible && selectedProject?.claudeProject != nil
+        guard !claudeCovers, !prefersTerminal, git.selection == nil,
+              let table = selectedFile.flatMap(TableRef.init(path:)),
+              databases.connection(table.connectionID) != nil
+        else { return nil }
+        return table
+    }
+
+    /// Runs the selected part of the active script, else the line the cursor is
+    /// on; the whole script when the editor does not have the focus.
+    func runScript(in project: DevProject, on table: TableRef) {
+        guard let file = scripts.activeFile(of: project.id),
+              let text = scripts.text(file, in: project.id)
+        else { return }
+        var script = text
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.string == text {
+            let selection = editor.selectedRange()
+            if selection.length > 0 {
+                script = (text as NSString).substring(with: selection)
+            } else {
+                let line = SQLScript.line(in: text, at: selection.location)
+                guard !SQLScript.statements(line.text).isEmpty else { return NSSound.beep() }
+                // Half of a DELETE or UPDATE can reach more rows than the whole.
+                // One without WHERE is confirmed by `runSQL` as it is.
+                let verb = line.text.lowercased().split { !$0.isLetter }.first
+                if line.isPartial, verb == "delete" || verb == "update", !SQLScript.isDestructive(line.text),
+                   !TerminalConfirmation.runLine(line.text) {
+                    return
+                }
+                script = line.text
+            }
+        }
+        runSQL(script, key: file, on: table)
+    }
+
+    /// Runs statements after confirming those that destroy data. Rows they
+    /// return take the table's place; errors are shown in a dialog.
+    func runSQL(_ script: String, key: URL? = nil, on table: TableRef) {
+        guard let connection = databases.connection(table.connectionID),
+              databases.confirmDiscard(table)
+        else { return }
+        let destructive = SQLScript.statements(script).filter(SQLScript.isDestructive)
+        if !destructive.isEmpty {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Chạy lệnh làm mất dữ liệu trên “\(connection.displayName)”?"
+            alert.informativeText = destructive.prefix(5).map { String($0.prefix(200)) }.joined(separator: "\n\n")
+            alert.addButton(withTitle: "Chạy")
+            alert.addButton(withTitle: "Hủy")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        databases.retryKeychain()
+        scripts.run(
+            key ?? URL(fileURLWithPath: "/query/" + table.table), script: script, connection: connection,
+            password: databases.password(for: connection), database: table.database
+        ) { [weak self] outcome in
+            self?.show(outcome, of: connection, on: table)
+        }
+    }
+
+    private func show(
+        _ outcome: Result<[StatementResult], Error>, of connection: DatabaseConnection, on table: TableRef
+    ) {
+        let results: [StatementResult]
+        switch outcome {
+        case .success(let value): results = value
+        case .failure(let error):
+            DatabaseModel.report("Không chạy được script", error.localizedDescription)
+            return
+        }
+        // Anything but a read may have changed what the tables show.
+        if results.contains(where: { $0.error == nil && $0.command != "SELECT" }) {
+            databases.reload(connection: connection.id, database: table.database)
+        }
+        let isOpen = editors.values.contains { $0.paths.contains(table.path) }
+        if isOpen, let rows = results.last(where: {
+            $0.error == nil && (!$0.columns.isEmpty || $0.command == "SELECT")
+        }) {
+            databases.tableState(table).show(rows)
+        }
+        if let failed = results.first(where: { $0.error != nil }) {
+            DatabaseModel.report(
+                "Lỗi ở câu lệnh \(results.count)", "\(failed.error ?? "")\n\n\(failed.statement.prefix(500))"
+            )
+        }
+    }
+
+    /// Removes a connection and the tabs of its tables.
+    func removeConnection(_ connectionID: UUID) {
+        for projectID in Array(editors.keys) {
+            editors[projectID]?.keep { TableRef(path: $0)?.connectionID != connectionID }
+        }
+        databases.remove(connectionID)
+    }
+
     // MARK: - Editor tabs
 
     /// Shows a file in the editor, from outside the file tree.
@@ -1059,7 +1210,13 @@ final class ProjectsViewModel {
     func selectTab(_ path: String) {
         guard let id = list.selectedID else { return }
         editors[id]?.open(path)
-        selections[id] = path
+        // The explorer's selection is a file; a table tab leaves it alone.
+        if TableRef(path: path) == nil {
+            selections[id] = path
+        } else {
+            git.closeDiff()
+            prefersTerminal = false
+        }
         loadActiveDocument()
     }
 
@@ -1072,7 +1229,7 @@ final class ProjectsViewModel {
     func closeTab(_ path: String) {
         guard let id = list.selectedID else { return }
         editors[id]?.close(path)
-        selections[id] = editors[id]?.active
+        if let active = editors[id]?.active, TableRef(path: active) == nil { selections[id] = active }
         release([path])
         loadActiveDocument()
     }
@@ -1085,7 +1242,8 @@ final class ProjectsViewModel {
     }
 
     func isDirty(_ path: String) -> Bool {
-        documents[path]?.isDirty == true
+        if let table = TableRef(path: path) { return databases.tableState(table).hasChanges }
+        return documents[path]?.isDirty == true
     }
 
     /// Files with unsaved text, open in one project or in any.
@@ -1095,7 +1253,12 @@ final class ProjectsViewModel {
     }
 
     func saveActiveFile() {
-        if let selectedFile { save(selectedFile) }
+        if let table = selectedFile.flatMap(TableRef.init(path:)) {
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            databases.saveChanges(table)
+        } else if let selectedFile {
+            save(selectedFile)
+        }
     }
 
     /// Returns false when the text is still unsaved.
@@ -1124,6 +1287,7 @@ final class ProjectsViewModel {
         let open = Set(editors.values.flatMap(\.paths))
         for path in paths where !open.contains(path) {
             documents[path] = nil
+            if let table = TableRef(path: path) { databases.forget(table) }
         }
     }
 
@@ -1242,7 +1406,9 @@ final class ProjectsViewModel {
 
     /// Asks first when the text has not been saved.
     func requestCloseTab(_ path: String) {
-        if isDirty(path) {
+        if let table = TableRef(path: path) {
+            guard databases.confirmDiscard(table) else { return }
+        } else if isDirty(path) {
             switch TerminalConfirmation.closeFile(URL(fileURLWithPath: path).lastPathComponent) {
             case .save: guard save(path) else { return }
             case .discard: break
@@ -1400,7 +1566,7 @@ final class ProjectsViewModel {
     private func loadActiveDocument() {
         if let selectedFile { rememberRecent(selectedFile) }
         // A preview reads its own file.
-        guard let path = selectedFile, !FilePreview.isPreviewable(fileName: path) else { return }
+        guard let path = activeFilePath, !FilePreview.isPreviewable(fileName: path) else { return }
         Task {
             let result = await Task.detached(priority: .userInitiated) {
                 ProjectFiles.read(URL(fileURLWithPath: path))

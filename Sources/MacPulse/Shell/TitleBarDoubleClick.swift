@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WebKit
 
 /// Double-clicking empty space along the top zooms the window, or does what the
 /// user chose in System Settings, as a standard title bar would.
@@ -36,6 +37,9 @@ struct TitleBarDoubleClick: NSViewRepresentable {
             else { return false }
             let view = frame.hitTest(point)
             if view is NSControl || view is NSText { return false }
+            if sequence(first: view, next: { $0?.superview }).contains(where: { $0 is WKWebView }) {
+                return false
+            }
 
             // SwiftUI buttons are not views; accessibility is what knows them.
             let screen = window.convertPoint(toScreen: point)
