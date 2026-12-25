@@ -99,7 +99,8 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
 
             // Key code 50 is the backquote key.
             if event.keyCode == 50, flags == .control { return toggleTerminal(region) }
-            if event.keyCode == 50, flags == [.control, .shift] {
+            // No terminal while a table is open.
+            if event.keyCode == 50, flags == [.control, .shift], model.scriptTable == nil {
                 model.newTerminal(in: project)
                 return true
             }
@@ -183,6 +184,11 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
 
         private func toggleTerminal(_ region: ProjectFocusRegion?) -> Bool {
             guard let project = model.selectedProject else { return false }
+            // With a table open, the panel there is the script's.
+            if model.scriptTable != nil {
+                model.isScriptPanelVisible.toggle()
+                return true
+            }
             model.toggleTerminal(for: project)
             if region == .terminal, !model.terminals(for: project.id).isVisible {
                 DispatchQueue.main.async { [model] in model.focusExplorer() }

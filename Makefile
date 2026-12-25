@@ -1,5 +1,10 @@
 APP_NAME := MacPulse
 
+# Settings of this machine, not committed. Set DEV_IDENTITY there to sign
+# development builds with your own certificate: the keychain and Accessibility
+# permissions you grant then survive rebuilds, which ad-hoc signing loses.
+-include local.mk
+
 # Release settings. A plain `make run` builds a debug app with no update feed, so
 # a development copy never replaces itself with a published release.
 CONFIG ?= debug
@@ -28,8 +33,9 @@ PLIST := /usr/libexec/PlistBuddy
 
 # The hardened runtime (needed for notarization) only works with a real identity:
 # an ad-hoc app under it cannot load its own frameworks.
+DEV_IDENTITY ?=
 ifeq ($(SIGN_IDENTITY),-)
-SIGN := codesign --force --sign - --timestamp=none
+SIGN := codesign --force --sign "$(if $(DEV_IDENTITY),$(DEV_IDENTITY),-)" --timestamp=none
 SIGN_APP := $(SIGN)
 else
 SIGN := codesign --force --sign "$(SIGN_IDENTITY)" --options runtime --timestamp

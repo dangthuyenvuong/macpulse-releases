@@ -14,9 +14,12 @@ struct EditorTabBar: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     ForEach(tabs.paths, id: \.self) { path in
+                        let table = TableRef(path: path)
                         EditorTab(
-                            name: URL(fileURLWithPath: path).lastPathComponent,
-                            help: model.displayPath(path, in: project),
+                            name: table?.table ?? URL(fileURLWithPath: path).lastPathComponent,
+                            isTable: table != nil,
+                            help: table.map { "\($0.database) › \($0.schema) › \($0.table)" }
+                                ?? model.displayPath(path, in: project),
                             isActive: path == tabs.active,
                             isPreview: path == tabs.preview,
                             isFocused: model.focus == .editor,
@@ -41,6 +44,7 @@ struct EditorTabBar: View {
 
 private struct EditorTab: View {
     let name: String
+    let isTable: Bool
     let help: String
     let isActive: Bool
     let isPreview: Bool
@@ -54,7 +58,11 @@ private struct EditorTab: View {
         HStack(spacing: 0) {
             Button(action: onSelect) {
                 HStack(spacing: 6) {
-                    FileIcon(name: name)
+                    if isTable {
+                        Image(systemName: "tablecells").font(.system(size: 11))
+                    } else {
+                        FileIcon(name: name)
+                    }
                     Text(name)
                         .font(.system(size: 12))
                         .italic(isPreview)

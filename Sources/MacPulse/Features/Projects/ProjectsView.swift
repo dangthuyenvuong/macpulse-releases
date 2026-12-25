@@ -89,7 +89,7 @@ struct ProjectsView: View {
             Button("Hủy", role: .cancel) {}
             Button("Gỡ", role: .destructive) { model.remove(project.id) }
         } message: { project in
-            Text("“\(project.name)” chỉ bị gỡ khỏi MacPulse và các terminal của dự án sẽ đóng. Thư mục trên máy vẫn còn nguyên." + runningWarning(project) + unsavedWarning(project))
+            Text("“\(project.name)” chỉ bị gỡ khỏi MacPulse và các terminal của dự án sẽ đóng. Thư mục trên máy vẫn còn nguyên; script SQL của dự án sẽ vào Thùng rác." + runningWarning(project) + unsavedWarning(project))
         }
     }
 
@@ -190,7 +190,15 @@ struct ProjectsView: View {
                 }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if isVisible {
+                if let table = model.scriptTable {
+                    if model.isScriptPanelVisible {
+                        ResizeHandle(kind: .height, size: $terminalHeight, range: 100...maximum)
+                        ScriptPanel(model: model, project: project, table: table)
+                            .frame(height: min(terminalHeight, maximum))
+                    } else {
+                        hiddenScriptBar
+                    }
+                } else if isVisible {
                     ResizeHandle(kind: .height, size: $terminalHeight, range: 100...maximum)
                     TerminalPanel(model: model, project: project)
                         .frame(height: min(terminalHeight, maximum))
@@ -200,6 +208,22 @@ struct ProjectsView: View {
             }
         }
         .task(id: project.id) { model.prepareTerminal(for: project) }
+    }
+
+    private var hiddenScriptBar: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(Theme.divider)
+                .frame(height: 1)
+            HStack {
+                DetailActionButton(title: "Script SQL", icon: "scroll", shortcut: "⌘J") {
+                    model.isScriptPanelVisible = true
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+        }
     }
 
     private func hiddenTerminalBar(_ project: DevProject) -> some View {
@@ -232,11 +256,20 @@ struct ProjectsView: View {
                     .fill(Theme.divider)
                     .frame(height: 1)
 
-                EditorPathBar(model: model, project: project, path: path)
+                if let table = TableRef(path: path) {
+                    DatabaseTableView(
+                        model: model.databases, ref: table,
+                        onEdit: { model.pinTab(path) },
+                        onRunStatement: { model.runSQL($0, on: table) }
+                    )
                     .id(path)
+                } else {
+                    EditorPathBar(model: model, project: project, path: path)
+                        .id(path)
 
-                fileContent(path)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    fileContent(path)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         } else {
             ProjectsEmptyState(
@@ -324,7 +357,37 @@ struct ProjectsView: View {
     private func applyDebugHooks() {
         #if DEBUG
         if let view = ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_SIDEBAR"] {
-            model.sidebarMode = view == "git" ? .sourceControl : view == "claude" ? .claude : .explorer
+            model.sidebarMode = view == "git" ? .sourceControl
+                : view == "claude" ? .claude : view == "database" ? .database : .explorer
+        }
+        if ProcessInfo.processInfo.environment["MACPULSE_DATABASE_SHEET"] != nil {
+            model.selectedProject.map(model.newDatabaseConnection)
+        }
+        // "schema.table" of the first connection, shown as a tab.
+        if let name = ProcessInfo.processInfo.environment["MACPULSE_DATABASE_OPEN"],
+           let project = model.selectedProject,
+           let connection = model.databases.connections(of: project.id).first {
+            let parts = name.split(separator: ".", maxSplits: 1).map(String.init)
+            if parts.count == 2 {
+                let ref = TableRef(
+                    connectionID: connection.id, database: connection.database,
+                    schema: parts[0], table: parts[1]
+                )
+                let state = model.databases.tableState(ref)
+                state.filter = ProcessInfo.processInfo.environment["MACPULSE_DATABASE_WHERE"] ?? ""
+                state.section = ProcessInfo.processInfo.environment["MACPULSE_DATABASE_SECTION"]
+                    .flatMap(DatabaseTableState.Section.init) ?? .data
+                model.openTable(ref, pinned: true)
+                // Only for test runs, which have a list of their own.
+                if let script = ProcessInfo.processInfo.environment["MACPULSE_DATABASE_SCRIPT"],
+                   ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_FILE"] != nil {
+                    model.scripts.prepare(project.id)
+                    if let file = model.scripts.activeFile(of: project.id) {
+                        model.scripts.edit(file, in: project.id, text: script)
+                        model.runScript(in: project, on: ref)
+                    }
+                }
+            }
         }
         if let path = ProcessInfo.processInfo.environment["MACPULSE_GIT_DIFF"] {
             // After the repository has been read.

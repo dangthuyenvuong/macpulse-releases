@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// What the window showed last time, so the next launch can bring it back.
@@ -112,6 +113,10 @@ public struct AppState: Codable, Equatable, Sendable {
         public var drafts: [String: Draft]?
         /// Unfinished commit messages, keyed by repository root.
         public var commitMessages: [String: String]?
+        /// Open rows of the database tree.
+        public var databaseExpanded: [String]?
+        /// Where tables were dragged to, by diagram and then table.
+        public var diagrams: [String: [String: CGPoint]]?
 
         public init() {}
     }
