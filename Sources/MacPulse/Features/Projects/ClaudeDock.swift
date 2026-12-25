@@ -60,9 +60,25 @@ final class ClaudeDock {
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
 
-    /// Shows the system's own request; only the user can grant it.
+    /// Shows the system's own request and its settings page; only the user can
+    /// grant it. macOS asks once per app: an entry left switched off, or made by
+    /// another signature, silences the request, so this app's own entry is
+    /// removed first. The page is opened too, in case no request appears.
     static func requestPermission() {
-        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        guard !isAllowed, let id = Bundle.main.bundleIdentifier else { return }
+        Task {
+            await Task.detached {
+                let reset = Process()
+                reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+                reset.arguments = ["reset", "Accessibility", id]
+                guard (try? reset.run()) != nil else { return }
+                reset.waitUntilExit()
+            }.value
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+        }
     }
 
     private static var app: NSRunningApplication? {
@@ -376,7 +392,7 @@ struct ClaudeDockPanel: View {
                 .foregroundStyle(Theme.tertiaryText)
             Text(isAllowed
                 ? "Cửa sổ Claude được đặt ở đây."
-                : "Để đặt cửa sổ Claude vào đây, MacPulse cần quyền Trợ năng (Accessibility). Nếu MacPulse đã có trong danh sách, xoá bằng nút − rồi thêm lại.")
+                : "Để đặt cửa sổ Claude vào đây, MacPulse cần quyền Trợ năng (Accessibility). Bấm “Cấp quyền…” rồi bật MacPulse trong danh sách vừa mở.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)

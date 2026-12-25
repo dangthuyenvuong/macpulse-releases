@@ -16,6 +16,7 @@ struct AppStateTests {
         var state = AppState()
         state.section = "projects"
         var project = AppState.Project()
+        project.sidebarMode = "claude"
         project.openFile = "/tmp/a.swift"
         project.terminals = AppState.Terminals(
             sessions: [.init(number: 2, directory: "/tmp", output: "xin chào")],

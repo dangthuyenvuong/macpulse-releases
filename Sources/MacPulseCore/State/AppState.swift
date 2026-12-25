@@ -108,6 +108,8 @@ public struct AppState: Codable, Equatable, Sendable {
         public var openFile: String?
         public var tabs: EditorTabs?
         public var selection: String?
+        /// Which view the left column showed.
+        public var sidebarMode: String?
         public var terminals: Terminals?
         /// Keyed by file path. Optional so that older state still loads.
         public var drafts: [String: Draft]?

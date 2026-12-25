@@ -24,7 +24,7 @@ struct ClaudeSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            picker
+            searchField
                 .padding(.horizontal, 10)
             if project.claudeProject == nil {
                 suggestions
@@ -79,11 +79,44 @@ struct ClaudeSidebar: View {
                 Button("Bỏ ghép") { model.setClaudeProject(nil, for: project.id) }
             }
         } label: {
-            Text(project.claudeProject.map { URL(fileURLWithPath: $0).lastPathComponent }
-                ?? "Chọn dự án Claude Code…")
-                .font(.system(size: 12, weight: .semibold))
+            HStack(spacing: 6) {
+                Text(project.claudeProject.map { URL(fileURLWithPath: $0).lastPathComponent }
+                    ?? "Chọn dự án…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.tertiaryText)
+                    .lineLimit(1)
+                Image(systemName: "arrowtriangle.down.fill")
+                    .font(.system(size: 7))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .help(project.claudeProject ?? "Ghép dự án này với một dự án trong Claude Code")
+    }
+
+    /// The search box, with the Claude project its chats come from at its end.
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            TextField("Tìm chat", text: $search)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .disabled(project.claudeProject == nil)
+            picker
+                // A long name leaves room to type.
+                .frame(maxWidth: 110, alignment: .trailing)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 30)
+        .overlay {
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color.white.opacity(0.2))
+                .allowsHitTesting(false)
+        }
     }
 
     @ViewBuilder
@@ -124,11 +157,6 @@ struct ClaudeSidebar: View {
 
     @ViewBuilder
     private var chats: some View {
-        TextField("Tìm chat", text: $search)
-            .textFieldStyle(.roundedBorder)
-            .controlSize(.small)
-            .padding(.horizontal, 10)
-
         if sessions == nil {
             ProgressView()
                 .controlSize(.small)
@@ -184,39 +212,57 @@ private struct ClaudeSessionRow: View {
     let onPin: () -> Void
     @State private var isHovered = false
 
+    private static func shortAge(of date: Date) -> String {
+        let minutes = max(0, Int(Date().timeIntervalSince(date) / 60))
+        let days = minutes / 1440
+        return switch minutes {
+        case ..<1: "now"
+        case ..<60: "\(minutes)m"
+        case ..<1440: "\(minutes / 60)h"
+        case ..<10080: "\(days)d"
+        case ..<43200: "\(days / 7)w"
+        case ..<525600: "\(days / 30)mo"
+        default: "\(days / 365)y"
+        }
+    }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Group {
+                // Kept empty for other chats, so the titles stay in line.
+                ZStack {
                     if isBusy {
                         WorkingSpinner()
-                    } else {
-                        Image(systemName: session.isPinned ? "pin.fill" : "bubble.left")
+                    } else if session.isPinned {
+                        Image(systemName: "pin.fill")
                             .font(.system(size: 10))
-                            .foregroundStyle(session.isPinned ? Theme.yellow : Theme.secondaryText)
+                            .foregroundStyle(Theme.yellow)
                     }
                 }
-                .frame(width: 14)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(session.title)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(session.lastActivity.formatted(.relative(presentation: .named)))
-                        .font(.system(size: 10))
-                        .foregroundStyle(isActive ? Color.white.opacity(0.75) : Theme.tertiaryText)
-                }
+                .frame(width: 14, height: 16)
+                Text(session.title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
                 if isOpen {
                     Circle()
                         .fill(Theme.green)
                         .frame(width: 6, height: 6)
                 }
+                // The pin button takes its place under the pointer.
+                if !isHovered {
+                    Text(Self.shortAge(of: session.lastActivity))
+                        .font(.system(size: 10))
+                        .foregroundStyle(isActive ? Color.white.opacity(0.75) : Theme.tertiaryText)
+                        .monospacedDigit()
+                        .fixedSize()
+                }
             }
             .padding(.leading, 10)
             // Room for the pin button.
             .padding(.trailing, isHovered ? 34 : 10)
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
             .background(isActive ? Theme.selection : isHovered ? Theme.cardBackgroundStrong : .clear)
             .contentShape(Rectangle())
         }
