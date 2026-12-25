@@ -31,6 +31,10 @@ public struct DevProject: Codable, Identifiable, Hashable, Sendable {
 public struct DevProjectList: Codable, Equatable, Sendable {
     public var projects: [DevProject]
     public var selectedID: UUID?
+    /// Chats pinned or unpinned here, where that differs from the Claude app.
+    public var chatPins: [String: Bool]?
+    /// The chat last open in each project, keyed by the project's id.
+    public var activeChats: [String: String]?
 
     public init(projects: [DevProject] = [], selectedID: UUID? = nil) {
         self.projects = projects
@@ -62,10 +66,18 @@ public struct DevProjectList: Codable, Equatable, Sendable {
         projects[index].claudeProject = path
     }
 
+    /// `appValue` is what the Claude app says; agreeing with it needs no record.
+    public mutating func setChatPinned(_ pinned: Bool, id: String, appValue: Bool) {
+        var pins = chatPins ?? [:]
+        pins[id] = pinned == appValue ? nil : pinned
+        chatPins = pins.isEmpty ? nil : pins
+    }
+
     /// Removes the entry only. Selection moves to the neighbouring tab.
     public mutating func remove(_ id: UUID) {
         guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
         projects.remove(at: index)
+        activeChats?[id.uuidString] = nil
         if selectedID == id {
             selectedID = projects.isEmpty ? nil : projects[min(index, projects.count - 1)].id
         }

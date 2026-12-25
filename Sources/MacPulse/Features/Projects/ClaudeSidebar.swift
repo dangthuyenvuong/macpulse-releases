@@ -9,7 +9,14 @@ struct ClaudeSidebar: View {
 
     @State private var claudeProjects: [ClaudeProject] = []
     @State private var sessions: [ClaudeSession]?
+    /// The project `sessions` belongs to.
+    @State private var loaded: UUID?
+    /// The last change of the open chat that was noted for a project.
+    @State private var noted: Date?
     @State private var busy: Set<String> = []
+    @State private var focused: (id: String, date: Date)?
+    /// Shown as open at once, before the Claude app has recorded it.
+    @State private var clicked: (id: String, date: Date)?
     @State private var search = ""
     @State private var showsArchived = false
     /// Raised to read the chats again.
@@ -27,11 +34,17 @@ struct ClaudeSidebar: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: "\(project.id) \(project.claudeProject ?? "") \(reload)") {
-            sessions = nil
+            sessions = project.claudeProject.flatMap { model.chatLists[$0] }
+            loaded = sessions == nil ? nil : project.id
             while !Task.isCancelled {
                 claudeProjects = await model.claude.projects()
                 if let path = project.claudeProject {
-                    sessions = await model.claude.sessions(of: path)
+                    let chats = await model.loadChats(of: path)
+                    // Another project may have been picked while reading.
+                    guard !Task.isCancelled else { return }
+                    sessions = chats
+                    loaded = project.id
+                    noteOpenChat()
                 }
                 try? await Task.sleep(for: .seconds(10))
             }
@@ -40,7 +53,9 @@ struct ClaudeSidebar: View {
         .task {
             while !Task.isCancelled {
                 busy = await model.claude.busySessionIDs()
-                try? await Task.sleep(for: .seconds(2))
+                focused = await model.claude.focusedSession()
+                noteOpenChat()
+                try? await Task.sleep(for: .seconds(1))
             }
         }
     }
@@ -89,6 +104,17 @@ struct ClaudeSidebar: View {
         .padding(.horizontal, 10)
     }
 
+    /// Remembers the open chat for the project it belongs to. Each change counts
+    /// once, so two projects sharing chats do not take each other's.
+    private func noteOpenChat() {
+        guard let open = [focused, clicked].compactMap({ $0 }).max(by: { $0.date < $1.date }),
+              open.date != noted, let loaded, loaded == model.selectedProject?.id,
+              sessions?.contains(where: { $0.id == open.id }) == true
+        else { return }
+        noted = open.date
+        model.setActiveChat(open.id, of: loaded)
+    }
+
     private var shown: [ClaudeSession] {
         (sessions ?? []).filter {
             (showsArchived || !$0.isArchived)
@@ -113,11 +139,21 @@ struct ClaudeSidebar: View {
                     ForEach(shown) { session in
                         ClaudeSessionRow(
                             session: session,
+                            isActive: model.activeChat(of: project.id) == session.id,
                             isOpen: model.isClaudeSessionOpen(session.id, in: project.id),
                             isBusy: busy.contains(session.id),
                             exists: FileManager.default.fileExists(atPath: session.directory)
                         ) {
+                            clicked = (session.id, Date())
+                            noteOpenChat()
                             model.showInClaudeApp(session, in: project)
+                        } onPin: {
+                            model.toggleChatPin(session)
+                            Task {
+                                guard let path = project.claudeProject else { return }
+                                let chats = await model.loadChats(of: path)
+                                if path == self.project.claudeProject { sessions = chats }
+                            }
                         }
                     }
                     if shown.isEmpty {
@@ -140,10 +176,12 @@ struct ClaudeSidebar: View {
 
 private struct ClaudeSessionRow: View {
     let session: ClaudeSession
+    let isActive: Bool
     let isOpen: Bool
     let isBusy: Bool
     let exists: Bool
     let action: () -> Void
+    let onPin: () -> Void
     @State private var isHovered = false
 
     var body: some View {
@@ -166,7 +204,7 @@ private struct ClaudeSessionRow: View {
                         .lineLimit(1)
                     Text(session.lastActivity.formatted(.relative(presentation: .named)))
                         .font(.system(size: 10))
-                        .foregroundStyle(Theme.tertiaryText)
+                        .foregroundStyle(isActive ? Color.white.opacity(0.75) : Theme.tertiaryText)
                 }
                 Spacer(minLength: 0)
                 if isOpen {
@@ -175,15 +213,28 @@ private struct ClaudeSessionRow: View {
                         .frame(width: 6, height: 6)
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.leading, 10)
+            // Room for the pin button.
+            .padding(.trailing, isHovered ? 34 : 10)
             .padding(.vertical, 4)
-            .background(isHovered ? Theme.cardBackgroundStrong : .clear)
+            .background(isActive ? Theme.selection : isHovered ? Theme.cardBackgroundStrong : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!exists)
         .opacity(exists ? 1 : 0.45)
+        .overlay(alignment: .trailing) {
+            if isHovered {
+                IconButton(
+                    title: session.isPinned ? "Bỏ ghim" : "Ghim",
+                    icon: session.isPinned ? "pin.slash" : "pin",
+                    weight: .regular, side: 22, action: onPin
+                )
+                .padding(.trailing, 8)
+            }
+        }
         .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isActive ? .isSelected : [])
         .help(exists ? session.title : "Thư mục của chat này không còn: \(session.directory)")
     }
 }

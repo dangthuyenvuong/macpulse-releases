@@ -60,6 +60,13 @@ struct ProjectsView: View {
             }
         }
         .background(ProjectShortcutMonitor(model: model))
+        .onChange(of: model.quickOpen != nil) { _, isOpen in
+            ClaudeDock.shared.isCovered = isOpen
+        }
+        // Each project keeps its own chat open.
+        .onChange(of: model.showsClaude ? model.selectedProject?.id : nil) { _, id in
+            if id != nil, let project = model.selectedProject { model.resumeActiveChat(of: project) }
+        }
         // The list does not survive leaving the screen.
         .onDisappear { model.closeQuickOpen(restoringFocus: false) }
         .sheet(isPresented: Binding(

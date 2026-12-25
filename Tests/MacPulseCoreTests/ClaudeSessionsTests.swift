@@ -47,6 +47,32 @@ struct ClaudeSessionsTests {
         #expect(titles[ids[1]] == "Named")
         #expect(titles[ids[2]] == "hello there")
         #expect(sessions.first { $0.id == ids[2] }?.directory == "/w/shop/.claude/worktrees/a")
+
+        // Pins made here win over the app's.
+        let repinned = await catalog.sessions(of: "/w/shop", pins: [ids[0]: false, ids[1]: true])
+        #expect(repinned.first?.id == ids[1] && repinned.first?.isPinned == true)
+        #expect(repinned.first { $0.id == ids[0] }?.isPinned == false)
+        #expect(repinned.first { $0.id == ids[0] }?.isPinnedInApp == true)
+
+        var list = DevProjectList()
+        list.setChatPinned(true, id: ids[1], appValue: false)
+        #expect(list.chatPins == [ids[1]: true])
+        list.setChatPinned(false, id: ids[1], appValue: false)
+        #expect(list.chatPins == nil)
+    }
+
+    @Test("The chat focused last is the open one, also after a record changes")
+    func focused() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mp-claude-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = root.appendingPathComponent("a/local_1.json")
+        try write([["cliSessionId": "one", "lastFocusedAt": 2000]], to: first)
+        try write([["cliSessionId": "two", "lastFocusedAt": 1000]], to: root.appendingPathComponent("a/local_2.json"))
+
+        let catalog = ClaudeCatalog(transcripts: root, desktop: root, live: root)
+        #expect(await catalog.focusedSession()?.id == "one")
+        try write([["cliSessionId": "one", "lastFocusedAt": 500]], to: first)
+        #expect(await catalog.focusedSession()?.id == "two")
     }
 
     @Test("Only a running process that says it is busy counts as working")

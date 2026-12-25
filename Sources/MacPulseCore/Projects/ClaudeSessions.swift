@@ -26,7 +26,22 @@ public struct ClaudeSession: Identifiable, Hashable, Sendable {
     public let directory: String
     public let lastActivity: Date
     public let isPinned: Bool
+    /// What the desktop app says, which a pin made elsewhere may differ from.
+    public let isPinnedInApp: Bool
     public let isArchived: Bool
+
+    public init(
+        id: String, title: String, directory: String, lastActivity: Date,
+        isPinned: Bool, isPinnedInApp: Bool? = nil, isArchived: Bool
+    ) {
+        self.id = id
+        self.title = title
+        self.directory = directory
+        self.lastActivity = lastActivity
+        self.isPinned = isPinned
+        self.isPinnedInApp = isPinnedInApp ?? isPinned
+        self.isArchived = isArchived
+    }
 
     /// Shows this chat in the Claude desktop app, which adds it there first if it
     /// was made in a terminal. The link is Claude's own and undocumented.
@@ -47,6 +62,9 @@ public actor ClaudeCatalog {
     private let live: URL
     /// Parsed transcripts, kept until their file changes.
     private var cache: [URL: (date: Date, head: Head)] = [:]
+
+    /// When each desktop record was last on screen, kept until its file changes.
+    private var focusCache: [URL: (date: Date, id: String?, focused: Double)] = [:]
 
     private struct Head {
         var directory: String?
@@ -107,11 +125,12 @@ public actor ClaudeCatalog {
 
     /// The chats of one project, ordered as the desktop app does: pinned ones
     /// first, each group most recently used first.
-    public func sessions(of path: String) -> [ClaudeSession] {
+    public func sessions(of path: String, pins: [String: Bool] = [:]) -> [ClaudeSession] {
         let known = desktopSessions()
         // A chat that was continued under a new id is listed once.
         let replaced = Set(known.values.flatMap(\.priorIDs))
-        func rank(_ id: String) -> Int { known[id]?.isPinned == true ? 0 : 1 }
+        func isPinned(_ id: String) -> Bool { pins[id] ?? known[id]?.isPinned ?? false }
+        func rank(_ id: String) -> Int { isPinned(id) ? 0 : 1 }
         let files = index(known).filter { $0.project == path }.flatMap(\.files)
             .filter { !replaced.contains($0.id) }
             // Pinned first, so an old pinned chat is not cut off.
@@ -127,7 +146,8 @@ public actor ClaudeCatalog {
                 directory: directory,
                 // Its own time where there is one: opening a chat can touch the file.
                 lastActivity: app?.date ?? file.date,
-                isPinned: app?.isPinned ?? false,
+                isPinned: isPinned(file.id),
+                isPinnedInApp: app?.isPinned ?? false,
                 isArchived: app?.isArchived ?? false
             )
         }
@@ -154,6 +174,37 @@ public actor ClaudeCatalog {
             result.insert(id)
         }
         return result
+    }
+
+    /// The chat the desktop app showed last, which is the open one, and when it
+    /// was brought up.
+    public func focusedSession() -> (id: String, date: Date)? {
+        let enumerator = FileManager.default.enumerator(
+            at: desktop, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]
+        )
+        var seen = 0
+        var best: (id: String, focused: Double)?
+        while let url = enumerator?.nextObject() as? URL, seen < 5_000 {
+            seen += 1
+            var url = url
+            // Read afresh: a URL remembers what it was told before.
+            url.removeAllCachedResourceValues()
+            guard url.pathExtension == "json", url.lastPathComponent.hasPrefix("local_"),
+                  let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+                  let size = values.fileSize, size <= 5_000_000,
+                  let date = values.contentModificationDate
+            else { continue }
+            if focusCache[url]?.date != date {
+                let object = (try? Data(contentsOf: url))
+                    .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                focusCache[url] = (date, object?["cliSessionId"] as? String,
+                                   object?["lastFocusedAt"] as? Double ?? 0)
+            }
+            guard let record = focusCache[url], let id = record.id, record.focused > (best?.focused ?? 0)
+            else { continue }
+            best = (id, record.focused)
+        }
+        return best.map { ($0.id, Date(timeIntervalSince1970: $0.focused / 1000)) }
     }
 
     // MARK: - Files

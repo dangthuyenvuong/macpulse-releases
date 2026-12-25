@@ -83,6 +83,8 @@ final class ProjectsViewModel {
         }
     }
     @ObservationIgnored let claude = ProjectsViewModel.claudeCatalog()
+    /// The chat lists last read, by Claude project, shown while reading again.
+    @ObservationIgnored private(set) var chatLists: [String: [ClaudeSession]] = [:]
     /// Markdown files switched from the preview to their source.
     private var markdownSourcePaths: Set<String> = []
 
@@ -471,6 +473,46 @@ final class ProjectsViewModel {
     func setClaudeProject(_ path: String?, for id: UUID) {
         list.setClaudeProject(path, for: id)
         persist()
+    }
+
+    var chatPins: [String: Bool] { list.chatPins ?? [:] }
+
+    func loadChats(of path: String) async -> [ClaudeSession] {
+        let chats = await claude.sessions(of: path, pins: chatPins)
+        chatLists[path] = chats
+        return chats
+    }
+
+    func toggleChatPin(_ chat: ClaudeSession) {
+        list.setChatPinned(!chat.isPinned, id: chat.id, appValue: chat.isPinnedInApp)
+        persist()
+    }
+
+    func activeChat(of projectID: UUID) -> String? {
+        list.activeChats?[projectID.uuidString]
+    }
+
+    func setActiveChat(_ sessionID: String, of projectID: UUID) {
+        guard activeChat(of: projectID) != sessionID else { return }
+        list.activeChats = (list.activeChats ?? [:]).merging([projectID.uuidString: sessionID]) { $1 }
+        persist()
+    }
+
+    /// Puts the Claude app back on the chat this project was left on, as a
+    /// click on that chat would.
+    func resumeActiveChat(of project: DevProject) {
+        guard let id = activeChat(of: project.id), let path = project.claudeProject else { return }
+        Task {
+            guard await claude.focusedSession()?.id != id,
+                  let chat = await claude.sessions(of: path, pins: chatPins).first(where: { $0.id == id }),
+                  isDirectory(chat.directory), let url = chat.desktopURL,
+                  // Another tab may have been picked in the meantime.
+                  selectedProject?.id == project.id, showsClaude,
+                  ClaudeDock.isRunning
+            else { return }
+            NSWorkspace.shared.open(url)
+            if docksClaude { ClaudeDock.shared.placeWhenReady() }
+        }
     }
 
     private func claudeTerminal(_ sessionID: String, in projectID: UUID) -> TerminalSession? {
