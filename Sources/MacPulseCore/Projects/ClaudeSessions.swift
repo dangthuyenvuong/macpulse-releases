@@ -1,60 +1,9 @@
 import Foundation
 
-/// A folder Claude Code has chats for.
-public struct ClaudeProject: Identifiable, Hashable, Sendable {
-    public let path: String
-    public let sessionCount: Int
-    public let lastActivity: Date
-
-    public var id: String { path }
-    public var name: String { URL(fileURLWithPath: path).lastPathComponent }
-
-    /// Starts a new Code chat for a folder in the Claude desktop app.
-    public static func newChatURL(folder: String) -> URL? {
-        // Everything else is escaped: the app would read a bare "+" as a space.
-        let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
-        return folder.addingPercentEncoding(withAllowedCharacters: plain)
-            .flatMap { URL(string: "claude://code/new?folder=\($0)") }
-    }
-}
-
-/// One chat that `claude --resume` can open again.
-public struct ClaudeSession: Identifiable, Hashable, Sendable {
-    public let id: String
-    public let title: String
-    /// Where it has to be resumed from.
-    public let directory: String
-    public let lastActivity: Date
-    public let isPinned: Bool
-    /// What the desktop app says, which a pin made elsewhere may differ from.
-    public let isPinnedInApp: Bool
-    public let isArchived: Bool
-
-    public init(
-        id: String, title: String, directory: String, lastActivity: Date,
-        isPinned: Bool, isPinnedInApp: Bool? = nil, isArchived: Bool
-    ) {
-        self.id = id
-        self.title = title
-        self.directory = directory
-        self.lastActivity = lastActivity
-        self.isPinned = isPinned
-        self.isPinnedInApp = isPinnedInApp ?? isPinned
-        self.isArchived = isArchived
-    }
-
-    /// Shows this chat in the Claude desktop app, which adds it there first if it
-    /// was made in a terminal. The link is Claude's own and undocumented.
-    public var desktopURL: URL? {
-        // Only a real id goes into the link.
-        UUID(uuidString: id) == nil ? nil : URL(string: "claude://resume?session=\(id)")
-    }
-}
-
 /// Reads Claude Code's chats: the transcripts under `~/.claude/projects`, with the
 /// titles the desktop app keeps for them. Nothing is ever written. Both formats
 /// are Claude's own, so anything unexpected is skipped.
-public actor ClaudeCatalog {
+public actor ClaudeCatalog: ChatCatalog {
     public static let maxSessions = 200
 
     private let transcripts: URL
@@ -111,7 +60,7 @@ public actor ClaudeCatalog {
     }
 
     /// Most recently used first.
-    public func projects() -> [ClaudeProject] {
+    public func projects() -> [ChatProject] {
         var found: [String: (count: Int, date: Date)] = [:]
         for (_, project, files) in index(desktopSessions()) {
             for file in files {
@@ -119,13 +68,13 @@ public actor ClaudeCatalog {
                 found[project] = (old.count + 1, max(old.date, file.date))
             }
         }
-        return found.map { ClaudeProject(path: $0.key, sessionCount: $0.value.count, lastActivity: $0.value.date) }
+        return found.map { ChatProject(path: $0.key, sessionCount: $0.value.count, lastActivity: $0.value.date) }
             .sorted { $0.lastActivity > $1.lastActivity }
     }
 
     /// The chats of one project, ordered as the desktop app does: pinned ones
     /// first, each group most recently used first.
-    public func sessions(of path: String, pins: [String: Bool] = [:]) -> [ClaudeSession] {
+    public func sessions(of path: String, pins: [String: Bool] = [:]) -> [ChatSession] {
         let known = desktopSessions()
         // A chat that was continued under a new id is listed once.
         let replaced = Set(known.values.flatMap(\.priorIDs))
@@ -140,7 +89,7 @@ public actor ClaudeCatalog {
             let head = head(of: file)
             let app = known[file.id]
             guard let directory = head.directory, let title = app?.title ?? head.title else { return nil }
-            return ClaudeSession(
+            return ChatSession(
                 id: file.id,
                 title: title,
                 directory: directory,

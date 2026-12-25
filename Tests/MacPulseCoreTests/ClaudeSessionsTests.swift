@@ -91,8 +91,8 @@ struct ClaudeSessionsTests {
     }
 
     @Test func linksToTheDesktopAppOnlyForARealID() {
-        func chat(_ id: String) -> ClaudeSession {
-            ClaudeSession(id: id, title: "t", directory: "/", lastActivity: .now, isPinned: false, isArchived: false)
+        func chat(_ id: String) -> ChatSession {
+            ChatSession(id: id, title: "t", directory: "/", lastActivity: .now, isPinned: false, isArchived: false)
         }
         let id = "52C1CEC3-3B9D-42B4-9EB3-C1CB510D171A"
         #expect(chat(id).desktopURL?.absoluteString == "claude://resume?session=\(id)")
@@ -100,7 +100,7 @@ struct ClaudeSessionsTests {
     }
 
     @Test func escapesTheFolderOfANewChat() {
-        #expect(ClaudeProject.newChatURL(folder: "/w/a b+c&d")?.absoluteString
+        #expect(ChatApp.claude.newChatURL(folder: "/w/a b+c&d")?.absoluteString
             == "claude://code/new?folder=/w/a%20b%2Bc%26d")
     }
 }

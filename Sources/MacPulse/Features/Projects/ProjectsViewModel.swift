@@ -84,21 +84,20 @@ final class ProjectsViewModel {
         }
     }
     private var sidebarModes: [UUID: ProjectSidebarMode] = [:]
-    var showsClaude: Bool {
-        get { sidebarMode == .claude }
-        set { sidebarMode = newValue ? .claude : .explorer }
-    }
+    var chatApp: ChatApp? { sidebarMode.chatApp }
+    var showsChat: Bool { chatApp != nil }
     let git = SourceControlModel()
-    /// Whether the Claude app's window is laid over the right-hand area.
-    var docksClaude = UserDefaults.standard.object(forKey: "projects.docksClaude") as? Bool ?? true {
+    /// Whether the chat app's window is laid over the right-hand area.
+    var docksChat = UserDefaults.standard.object(forKey: "projects.docksClaude") as? Bool ?? true {
         didSet {
-            UserDefaults.standard.set(docksClaude, forKey: "projects.docksClaude")
-            if !docksClaude { ClaudeDock.shared.restore() }
+            UserDefaults.standard.set(docksChat, forKey: "projects.docksClaude")
+            if !docksChat { ClaudeDock.shared.restore() }
         }
     }
     @ObservationIgnored let claude = ProjectsViewModel.claudeCatalog()
-    /// The chat lists last read, by Claude project, shown while reading again.
-    @ObservationIgnored private(set) var chatLists: [String: [ClaudeSession]] = [:]
+    @ObservationIgnored let codex = ProjectsViewModel.codexCatalog()
+    /// The chat lists last read, shown while reading again.
+    @ObservationIgnored private var chatLists: [String: [ChatSession]] = [:]
     /// Markdown files switched from the preview to their source.
     private var markdownSourcePaths: Set<String> = []
 
@@ -513,48 +512,71 @@ final class ProjectsViewModel {
         return .standard()
     }
 
-    func setClaudeProject(_ path: String?, for id: UUID) {
-        list.setClaudeProject(path, for: id)
+    static func codexCatalog() -> CodexCatalog {
+        #if DEBUG
+        if let home = ProcessInfo.processInfo.environment["MACPULSE_CODEX_HOME"] {
+            let url = URL(fileURLWithPath: home)
+            return CodexCatalog(home: url, logs: url.appendingPathComponent("logs"))
+        }
+        #endif
+        return .standard()
+    }
+
+    func catalog(_ app: ChatApp) -> any ChatCatalog {
+        app == .claude ? claude : codex
+    }
+
+    func setChatProject(_ path: String?, app: ChatApp, for id: UUID) {
+        list.setChatProject(path, app: app, for: id)
         persist()
     }
 
     var chatPins: [String: Bool] { list.chatPins ?? [:] }
 
-    func loadChats(of path: String) async -> [ClaudeSession] {
-        let chats = await claude.sessions(of: path, pins: chatPins)
-        chatLists[path] = chats
+    func cachedChats(_ app: ChatApp, of path: String) -> [ChatSession]? {
+        chatLists["\(app.rawValue):\(path)"]
+    }
+
+    func loadChats(_ app: ChatApp, of path: String) async -> [ChatSession] {
+        let chats = await catalog(app).sessions(of: path, pins: chatPins)
+        chatLists["\(app.rawValue):\(path)"] = chats
         return chats
     }
 
-    func toggleChatPin(_ chat: ClaudeSession) {
+    func toggleChatPin(_ chat: ChatSession) {
         list.setChatPinned(!chat.isPinned, id: chat.id, appValue: chat.isPinnedInApp)
         persist()
     }
 
-    func activeChat(of projectID: UUID) -> String? {
-        list.activeChats?[projectID.uuidString]
+    func activeChat(_ app: ChatApp, of projectID: UUID) -> String? {
+        list.activeChat(app: app, of: projectID)
     }
 
-    func setActiveChat(_ sessionID: String, of projectID: UUID) {
-        guard activeChat(of: projectID) != sessionID else { return }
-        list.activeChats = (list.activeChats ?? [:]).merging([projectID.uuidString: sessionID]) { $1 }
+    func setActiveChat(_ sessionID: String, app: ChatApp, of projectID: UUID) {
+        guard activeChat(app, of: projectID) != sessionID else { return }
+        list.setActiveChat(sessionID, app: app, of: projectID)
         persist()
     }
 
-    /// Puts the Claude app back on the chat this project was left on, as a
-    /// click on that chat would.
+    /// Puts the chat app back on the chat this project was left on, as a click
+    /// on that chat would.
     func resumeActiveChat(of project: DevProject) {
-        guard let id = activeChat(of: project.id), let path = project.claudeProject else { return }
+        guard let app = chatApp, let id = activeChat(app, of: project.id),
+              let path = project.chatProject(for: app) else { return }
         Task {
-            guard await claude.focusedSession()?.id != id,
-                  let chat = await claude.sessions(of: path, pins: chatPins).first(where: { $0.id == id }),
+            guard await catalog(app).focusedSession()?.id != id,
+                  let chat = await catalog(app).sessions(of: path, pins: chatPins).first(where: { $0.id == id }),
                   isDirectory(chat.directory), let url = chat.desktopURL,
                   // Another tab may have been picked in the meantime.
-                  selectedProject?.id == project.id, showsClaude,
-                  ClaudeDock.isRunning
+                  selectedProject?.id == project.id, chatApp == app,
+                  ClaudeDock.isRunning(app)
             else { return }
-            NSWorkspace.shared.open(url)
-            if docksClaude { ClaudeDock.shared.placeWhenReady() }
+            // Unlike a click on the chat, this leaves the keyboard here.
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
+            ClaudeDock.shared.keepKeyboard(from: app)
+            _ = try? await NSWorkspace.shared.open(url, configuration: configuration)
+            if docksChat { ClaudeDock.shared.placeWhenReady() }
         }
     }
 
@@ -566,36 +588,37 @@ final class ProjectsViewModel {
         claudeTerminal(sessionID, in: projectID)?.isRunning == true
     }
 
-    /// Brings up the Claude app on this chat, starting it if needed. Without the
+    /// Brings up the chat's app on it, starting the app if needed. Without the
     /// app, the chat opens in a terminal.
-    func showInClaudeApp(_ chat: ClaudeSession, in project: DevProject) {
-        guard let url = chat.desktopURL,
-              NSWorkspace.shared.urlForApplication(toOpen: url) != nil,
-              NSWorkspace.shared.open(url)
-        else { return openClaudeSession(chat, in: project) }
-        if docksClaude { ClaudeDock.shared.placeWhenReady() }
+    func showInApp(_ chat: ChatSession, in project: DevProject) {
+        guard let url = chat.desktopURL, open(url, in: chat.app) else { return openInTerminal(chat, in: project) }
+        if docksChat { ClaudeDock.shared.placeWhenReady() }
     }
 
-    /// A new chat in the Claude app, or in a terminal without the app.
-    func newClaudeChat(in project: DevProject) {
-        guard let path = project.claudeProject, isDirectory(path) else { return }
-        guard let url = ClaudeProject.newChatURL(folder: path),
-              NSWorkspace.shared.urlForApplication(toOpen: url) != nil,
-              NSWorkspace.shared.open(url)
-        else { return openClaudeSession(nil, in: project) }
-        if docksClaude { ClaudeDock.shared.placeWhenReady() }
-    }
-
-    /// Resumes a chat in its own terminal, or a new chat when none is given.
-    func openClaudeSession(_ chat: ClaudeSession?, in project: DevProject) {
-        // Set when the app itself was started from inside Claude Code.
-        let claude = "env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT claude"
-        guard let chat else {
-            guard let path = project.claudeProject, isDirectory(path) else { return }
+    /// A new chat in the app, or in a terminal without the app.
+    func newChat(_ app: ChatApp, in project: DevProject) {
+        guard let path = project.chatProject(for: app), isDirectory(path) else { return }
+        guard let url = app.newChatURL(folder: path), open(url, in: app) else {
             newTerminal(in: project, directory: path)
-            terminals(for: project.id).active?.type(claude)
+            terminals(for: project.id).active?.type(command(app))
             return
         }
+        if docksChat { ClaudeDock.shared.placeWhenReady() }
+    }
+
+    /// Only the app itself will do: a browser also claims some of these links.
+    private func open(_ url: URL, in app: ChatApp) -> Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) != nil
+            && NSWorkspace.shared.open(url)
+    }
+
+    private func command(_ app: ChatApp) -> String {
+        // Set when the app itself was started from inside Claude Code.
+        app == .claude ? "env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT claude" : "codex"
+    }
+
+    /// Resumes a chat in its own terminal.
+    private func openInTerminal(_ chat: ChatSession, in project: DevProject) {
         guard UUID(uuidString: chat.id) != nil, isDirectory(chat.directory) else { return }
         let existing = claudeTerminal(chat.id, in: project.id)
         if let existing, existing.hasRunningCommand || existing.claudeStartedAt.timeIntervalSinceNow > -5 {
@@ -613,7 +636,7 @@ final class ProjectsViewModel {
         session.claudeSessionID = chat.id
         session.claudeStartedAt = Date()
         session.rename(chat.title)
-        session.type("\(claude) --resume \(chat.id)")
+        session.type("\(command(chat.app)) \(chat.app == .claude ? "--resume" : "resume") \(chat.id)")
     }
 
     // MARK: - Workspace folders
@@ -1059,8 +1082,8 @@ final class ProjectsViewModel {
 
     func openFromQuickOpen(_ file: QuickOpenFile) {
         closeQuickOpen(restoringFocus: false)
-        // The docked Claude window takes the editor's place.
-        if showsClaude { showsClaude = false }
+        // The docked chat window takes the editor's place.
+        if showsChat { sidebarMode = .explorer }
         openFile(file.path)
         focusEditorWhenShown(file.path)
     }
@@ -1108,9 +1131,10 @@ final class ProjectsViewModel {
 
     /// The table whose script panel stands where the terminal is.
     var scriptTable: TableRef? {
-        // The docked Claude window hides the table, and the terminal stays below it.
-        let claudeCovers = docksClaude && showsClaude && isSidebarVisible && selectedProject?.claudeProject != nil
-        guard !claudeCovers, !prefersTerminal, git.selection == nil,
+        // The docked chat window hides the table, and the terminal stays below it.
+        let chatCovers = docksChat && isSidebarVisible
+            && chatApp.flatMap { selectedProject?.chatProject(for: $0) } != nil
+        guard !chatCovers, !prefersTerminal, git.selection == nil,
               let table = selectedFile.flatMap(TableRef.init(path:)),
               databases.connection(table.connectionID) != nil
         else { return nil }

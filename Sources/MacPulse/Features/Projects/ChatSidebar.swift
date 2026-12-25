@@ -1,14 +1,17 @@
 import MacPulseCore
 import SwiftUI
 
-/// The Claude Code view of a project: the chats of the Claude project it is
-/// matched with, each opening in the terminal.
-struct ClaudeSidebar: View {
+/// The Claude Code or ChatGPT view of a project: the chats of the folder it is
+/// matched with, each opening in its app.
+struct ChatSidebar: View {
     let model: ProjectsViewModel
     let project: DevProject
+    let app: ChatApp
 
-    @State private var claudeProjects: [ClaudeProject] = []
-    @State private var sessions: [ClaudeSession]?
+    private var chatProject: String? { project.chatProject(for: app) }
+
+    @State private var chatProjects: [ChatProject] = []
+    @State private var sessions: [ChatSession]?
     /// The project `sessions` belongs to.
     @State private var loaded: UUID?
     /// The last change of the open chat that was noted for a project.
@@ -26,20 +29,20 @@ struct ClaudeSidebar: View {
         VStack(alignment: .leading, spacing: 6) {
             searchField
                 .padding(.horizontal, 10)
-            if project.claudeProject == nil {
+            if chatProject == nil {
                 suggestions
             } else {
                 chats
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task(id: "\(project.id) \(project.claudeProject ?? "") \(reload)") {
-            sessions = project.claudeProject.flatMap { model.chatLists[$0] }
+        .task(id: "\(project.id) \(chatProject ?? "") \(reload)") {
+            sessions = chatProject.flatMap { model.cachedChats(app, of: $0) }
             loaded = sessions == nil ? nil : project.id
             while !Task.isCancelled {
-                claudeProjects = await model.claude.projects()
-                if let path = project.claudeProject {
-                    let chats = await model.loadChats(of: path)
+                chatProjects = await model.catalog(app).projects()
+                if let path = chatProject {
+                    let chats = await model.loadChats(app, of: path)
                     // Another project may have been picked while reading.
                     guard !Task.isCancelled else { return }
                     sessions = chats
@@ -52,8 +55,8 @@ struct ClaudeSidebar: View {
         // Cheap to read, and starting or finishing should show at once.
         .task {
             while !Task.isCancelled {
-                busy = await model.claude.busySessionIDs()
-                focused = await model.claude.focusedSession()
+                busy = await model.catalog(app).busySessionIDs()
+                focused = await model.catalog(app).focusedSession()
                 noteOpenChat()
                 try? await Task.sleep(for: .seconds(1))
             }
@@ -61,9 +64,9 @@ struct ClaudeSidebar: View {
     }
 
     /// Claude projects that share a folder with this one come first.
-    private var ranked: [(project: ClaudeProject, isMatch: Bool)] {
+    private var ranked: [(project: ChatProject, isMatch: Bool)] {
         let folders = Set(model.folders(of: project).map(\.path))
-        let marked = claudeProjects.map { (project: $0, isMatch: folders.contains($0.path)) }
+        let marked = chatProjects.map { (project: $0, isMatch: folders.contains($0.path)) }
         return marked.filter(\.isMatch) + marked.filter { !$0.isMatch }
     }
 
@@ -71,16 +74,16 @@ struct ClaudeSidebar: View {
         Menu {
             ForEach(ranked, id: \.project.id) { entry in
                 Button("\(entry.isMatch ? "★ " : "")\(entry.project.name) (\(entry.project.sessionCount)) — \(entry.project.path)") {
-                    model.setClaudeProject(entry.project.path, for: project.id)
+                    model.setChatProject(entry.project.path, app: app, for: project.id)
                 }
             }
-            if project.claudeProject != nil {
+            if chatProject != nil {
                 Divider()
-                Button("Bỏ ghép") { model.setClaudeProject(nil, for: project.id) }
+                Button("Bỏ ghép") { model.setChatProject(nil, app: app, for: project.id) }
             }
         } label: {
             HStack(spacing: 6) {
-                Text(project.claudeProject.map { URL(fileURLWithPath: $0).lastPathComponent }
+                Text(chatProject.map { URL(fileURLWithPath: $0).lastPathComponent }
                     ?? "Chọn dự án…")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.tertiaryText)
@@ -95,7 +98,7 @@ struct ClaudeSidebar: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .help(project.claudeProject ?? "Ghép dự án này với một dự án trong Claude Code")
+        .help(chatProject ?? "Ghép dự án này với một dự án trong \(app.title)")
     }
 
     /// The search box, with the Claude project its chats come from at its end.
@@ -104,7 +107,7 @@ struct ClaudeSidebar: View {
             TextField("Tìm chat", text: $search)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
-                .disabled(project.claudeProject == nil)
+                .disabled(chatProject == nil)
             picker
                 // A long name leaves room to type.
                 .frame(maxWidth: 110, alignment: .trailing)
@@ -124,13 +127,13 @@ struct ClaudeSidebar: View {
         let matches = ranked.filter(\.isMatch)
         VStack(alignment: .leading, spacing: 8) {
             Text(matches.isEmpty
-                ? "Chọn dự án Claude Code tương ứng để chỉ xem các chat của dự án đó."
-                : "Dự án Claude Code trùng thư mục:")
+                ? "Chọn dự án \(app.title) tương ứng để chỉ xem các chat của dự án đó."
+                : "Dự án \(app.title) trùng thư mục:")
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.secondaryText)
             ForEach(matches, id: \.project.id) { entry in
                 DetailActionButton(title: "Ghép “\(entry.project.name)”", icon: "link") {
-                    model.setClaudeProject(entry.project.path, for: project.id)
+                    model.setChatProject(entry.project.path, app: app, for: project.id)
                 }
             }
         }
@@ -145,10 +148,10 @@ struct ClaudeSidebar: View {
               sessions?.contains(where: { $0.id == open.id }) == true
         else { return }
         noted = open.date
-        model.setActiveChat(open.id, of: loaded)
+        model.setActiveChat(open.id, app: app, of: loaded)
     }
 
-    private var shown: [ClaudeSession] {
+    private var shown: [ChatSession] {
         (sessions ?? []).filter {
             (showsArchived || !$0.isArchived)
                 && (search.isEmpty || $0.title.localizedStandardContains(search))
@@ -165,22 +168,22 @@ struct ClaudeSidebar: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(shown) { session in
-                        ClaudeSessionRow(
+                        ChatSessionRow(
                             session: session,
-                            isActive: model.activeChat(of: project.id) == session.id,
+                            isActive: model.activeChat(app, of: project.id) == session.id,
                             isOpen: model.isClaudeSessionOpen(session.id, in: project.id),
                             isBusy: busy.contains(session.id),
                             exists: FileManager.default.fileExists(atPath: session.directory)
                         ) {
                             clicked = (session.id, Date())
                             noteOpenChat()
-                            model.showInClaudeApp(session, in: project)
+                            model.showInApp(session, in: project)
                         } onPin: {
                             model.toggleChatPin(session)
                             Task {
-                                guard let path = project.claudeProject else { return }
-                                let chats = await model.loadChats(of: path)
-                                if path == self.project.claudeProject { sessions = chats }
+                                guard let path = chatProject else { return }
+                                let chats = await model.loadChats(app, of: path)
+                                if path == self.chatProject { sessions = chats }
                             }
                         }
                     }
@@ -202,8 +205,8 @@ struct ClaudeSidebar: View {
     }
 }
 
-private struct ClaudeSessionRow: View {
-    let session: ClaudeSession
+private struct ChatSessionRow: View {
+    let session: ChatSession
     let isActive: Bool
     let isOpen: Bool
     let isBusy: Bool
@@ -232,7 +235,7 @@ private struct ClaudeSessionRow: View {
                 // Kept empty for other chats, so the titles stay in line.
                 ZStack {
                     if isBusy {
-                        WorkingSpinner()
+                        WorkingSpinner(app: session.app)
                     } else if session.isPinned {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 10))
@@ -285,18 +288,20 @@ private struct ClaudeSessionRow: View {
     }
 }
 
-/// The turning star Claude Code shows while it works.
+/// The turning star Claude Code shows while it works, white for ChatGPT.
 private struct WorkingSpinner: View {
     // U+FE0E keeps the glyphs from turning into emoji.
     private static let frames = ["·", "✢", "✳\u{FE0E}", "✶", "✻", "✽", "✻", "✶", "✳\u{FE0E}", "✢"]
     private static let interval = 0.12
+
+    let app: ChatApp
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: Self.interval)) { context in
             let step = Int(context.date.timeIntervalSinceReferenceDate / Self.interval)
             Text(Self.frames[step % Self.frames.count])
                 .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(Color(red: 0.85, green: 0.47, blue: 0.34))
+                .foregroundStyle(app == .claude ? Color(red: 0.85, green: 0.47, blue: 0.34) : .white)
         }
         .accessibilityLabel("AI đang làm việc")
     }

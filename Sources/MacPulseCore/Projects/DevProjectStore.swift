@@ -7,10 +7,16 @@ public struct DevProject: Codable, Identifiable, Hashable, Sendable {
     public let path: String
     /// The Claude Code project folder whose chats are shown here.
     public var claudeProject: String?
+    /// The folder whose ChatGPT chats are shown here.
+    public var codexProject: String?
 
     public init(id: UUID = UUID(), path: String) {
         self.id = id
         self.path = path
+    }
+
+    public func chatProject(for app: ChatApp) -> String? {
+        app == .claude ? claudeProject : codexProject
     }
 
     public var isWorkspace: Bool { VSCodeWorkspace.isWorkspaceFile(path) }
@@ -58,12 +64,29 @@ public struct DevProjectList: Codable, Equatable, Sendable {
         guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
         var moved = DevProject(id: id, path: url.standardizedFileURL.path)
         moved.claudeProject = projects[index].claudeProject
+        moved.codexProject = projects[index].codexProject
         projects[index] = moved
     }
 
-    public mutating func setClaudeProject(_ path: String?, for id: UUID) {
+    public mutating func setChatProject(_ path: String?, app: ChatApp, for id: UUID) {
         guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
-        projects[index].claudeProject = path
+        switch app {
+        case .claude: projects[index].claudeProject = path
+        case .codex: projects[index].codexProject = path
+        }
+    }
+
+    public func activeChat(app: ChatApp, of id: UUID) -> String? {
+        activeChats?[Self.chatKey(app, id)]
+    }
+
+    public mutating func setActiveChat(_ chat: String, app: ChatApp, of id: UUID) {
+        activeChats = (activeChats ?? [:]).merging([Self.chatKey(app, id): chat]) { $1 }
+    }
+
+    /// Claude's keys stay as they were saved before there were other apps.
+    private static func chatKey(_ app: ChatApp, _ id: UUID) -> String {
+        app == .claude ? id.uuidString : "\(app.rawValue):\(id.uuidString)"
     }
 
     /// `appValue` is what the Claude app says; agreeing with it needs no record.
@@ -77,7 +100,7 @@ public struct DevProjectList: Codable, Equatable, Sendable {
     public mutating func remove(_ id: UUID) {
         guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
         projects.remove(at: index)
-        activeChats?[id.uuidString] = nil
+        for app in ChatApp.allCases { activeChats?[Self.chatKey(app, id)] = nil }
         if selectedID == id {
             selectedID = projects.isEmpty ? nil : projects[min(index, projects.count - 1)].id
         }
