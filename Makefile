@@ -76,6 +76,10 @@ endif
 
 run: bundle
 	-pkill -x "$(APP_NAME)" 2>/dev/null
+	@# The old copy saves its state before it exits, and opening while it is
+	@# still quitting fails with error -609. Wait up to 10 seconds for it.
+	@for i in $$(seq 100); do pgrep -x "$(APP_NAME)" >/dev/null || break; sleep 0.1; done
+	@! pgrep -x "$(APP_NAME)" >/dev/null || { echo "$(APP_NAME) is still running; quit it, then: open $(APP)"; exit 1; }
 	open "$(APP)"
 
 logs: bundle

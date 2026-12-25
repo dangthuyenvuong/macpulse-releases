@@ -36,7 +36,7 @@ struct TitleBarDoubleClick: NSViewRepresentable {
                   let frame = window.contentView?.superview
             else { return false }
             let view = frame.hitTest(point)
-            if view is NSControl || view is NSText { return false }
+            if view is NSControl || view is NSText || view is TabDragArea.DragView { return false }
             if sequence(first: view, next: { $0?.superview }).contains(where: { $0 is WKWebView }) {
                 return false
             }

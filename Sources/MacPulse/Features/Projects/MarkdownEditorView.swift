@@ -7,6 +7,9 @@ import SwiftUI
 /// so saving changes only what was typed.
 struct MarkdownEditorView: NSViewRepresentable {
     let text: String
+    /// Space around the text. No width also drops the line padding, so the text
+    /// starts exactly at the view's edge.
+    var inset = NSSize(width: 24, height: 18)
     let onChange: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
@@ -35,7 +38,8 @@ struct MarkdownEditorView: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isContinuousSpellCheckingEnabled = false
         textView.smartInsertDeleteEnabled = false
-        textView.textContainerInset = NSSize(width: 24, height: 18)
+        textView.textContainerInset = inset
+        if inset.width == 0 { container.lineFragmentPadding = 0 }
         textView.isVerticallyResizable = true
         textView.autoresizingMask = .width
         textView.maxSize = NSSize(

@@ -3,7 +3,7 @@ import MacPulseCore
 import SwiftUI
 
 enum ProjectSidebarMode: String {
-    case explorer, claude, sourceControl, database
+    case explorer, claude, sourceControl, database, boards
 }
 
 /// The explorer on the left of a project: view tabs with actions, then the file tree.
@@ -17,7 +17,9 @@ struct ProjectSidebar: View {
         VStack(spacing: 0) {
             viewTabs
 
-            if model.showsClaude {
+            if model.sidebarMode == .boards {
+                WorkBoardSidebar(model: model).id(project.id)
+            } else if model.showsClaude {
                 ClaudeSidebar(model: model, project: project, reload: claudeReload)
             } else if model.sidebarMode == .database {
                 DatabaseSidebar(model: model, project: project)
@@ -57,39 +59,56 @@ struct ProjectSidebar: View {
     }
 
     private var viewTabs: some View {
-        HStack(spacing: 4) {
-            viewTab("Explorer", icon: "folder", shortcut: "⇧⌘E", mode: .explorer)
-            viewTab("Source Control", icon: "arrow.triangle.branch", shortcut: "⌃⇧G", mode: .sourceControl)
-                .overlay(alignment: .topTrailing) { changeBadge }
-            viewTab("Database", icon: "cylinder.split.1x2", mode: .database)
-            viewTab("Chat AI", icon: "sparkles", mode: .claude)
-            Spacer()
-            if model.showsClaude {
-                headerButton(
-                    model.docksClaude ? "Tách cửa sổ Claude" : "Gắn cửa sổ Claude vào bên phải",
-                    icon: model.docksClaude ? "rectangle.on.rectangle" : "rectangle.righthalf.inset.filled"
-                ) {
-                    model.docksClaude.toggle()
-                    if model.docksClaude { DispatchQueue.main.async { ClaudeDock.shared.show() } }
-                }
-                headerButton("Chat mới", icon: "plus.bubble") { model.newClaudeChat(in: project) }
-                    .disabled(project.claudeProject == nil)
-                headerButton("Làm mới", icon: "arrow.clockwise") { claudeReload += 1 }
-            } else if model.sidebarMode == .database {
-                headerButton("Kết nối mới", icon: "plus") {
-                    model.newDatabaseConnection(in: project)
-                }
-            } else if model.sidebarMode == .sourceControl {
-                headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
-            } else {
-                headerButton("File mới", icon: "doc.badge.plus", shortcut: "⌘N") { create(isFolder: false) }
-                headerButton("Thư mục mới", icon: "folder.badge.plus", shortcut: "⇧⌘N") { create(isFolder: true) }
-                headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
-                headerButton("Thu gọn tất cả", icon: "square.on.square") { model.collapseAll() }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 2) {
+                modes
+                Spacer(minLength: 0)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 2) { modes }
+                HStack(spacing: 2) { actions }
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 4)
         .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private var modes: some View {
+        viewTab("Explorer", icon: "folder", shortcut: "⇧⌘E", mode: .explorer)
+        viewTab("Source Control", icon: "arrow.triangle.branch", shortcut: "⌃⇧G", mode: .sourceControl)
+            .overlay(alignment: .topTrailing) { changeBadge }
+        viewTab("Database", icon: "cylinder.split.1x2", mode: .database)
+        viewTab("Công việc", icon: "checklist", mode: .boards)
+        viewTab("Chat AI", icon: "sparkles", mode: .claude)
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if model.showsClaude {
+            headerButton(
+                model.docksClaude ? "Tách cửa sổ Claude" : "Gắn cửa sổ Claude vào bên phải",
+                icon: model.docksClaude ? "rectangle.on.rectangle" : "rectangle.righthalf.inset.filled"
+            ) {
+                model.docksClaude.toggle()
+                if model.docksClaude { DispatchQueue.main.async { ClaudeDock.shared.show() } }
+            }
+            headerButton("Chat mới", icon: "plus.bubble") { model.newClaudeChat(in: project) }
+                .disabled(project.claudeProject == nil)
+            headerButton("Làm mới", icon: "arrow.clockwise") { claudeReload += 1 }
+        } else if model.sidebarMode == .database {
+            headerButton("Kết nối mới", icon: "plus") {
+                model.newDatabaseConnection(in: project)
+            }
+        } else if model.sidebarMode == .sourceControl {
+            headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
+        } else if model.sidebarMode == .explorer {
+            headerButton("File mới", icon: "doc.badge.plus", shortcut: "⌘N") { create(isFolder: false) }
+            headerButton("Thư mục mới", icon: "folder.badge.plus", shortcut: "⇧⌘N") { create(isFolder: true) }
+            headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
+            headerButton("Thu gọn tất cả", icon: "square.on.square") { model.collapseAll() }
+        }
     }
 
     /// How many files have changed, as on VS Code's Source Control icon.
@@ -119,10 +138,9 @@ struct ProjectSidebar: View {
             Image(systemName: icon)
                 .font(.system(size: 15))
                 .foregroundStyle(isSelected ? Color.white : Theme.secondaryText)
-                .frame(width: 34, height: 30)
+                .frame(width: 26, height: 28)
                 .background(
-                    !isSelected ? .clear
-                        : mode == .explorer && model.focus == .explorer ? Theme.selection : Theme.cardBackgroundStrong,
+                    isSelected ? Theme.cardBackgroundStrong : .clear,
                     in: RoundedRectangle(cornerRadius: 7)
                 )
                 .contentShape(Rectangle())
