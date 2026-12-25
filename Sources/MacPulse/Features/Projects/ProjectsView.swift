@@ -58,8 +58,10 @@ struct ProjectsView: View {
             ClaudeDock.shared.isCovered = isOpen
         }
         // Each project keeps its own chat open.
-        .onChange(of: model.showsClaude ? model.selectedProject?.id : nil) { _, id in
-            if id != nil, let project = model.selectedProject { model.resumeActiveChat(of: project) }
+        .onChange(of: model.chatApp.map { "\($0.rawValue) \(model.selectedProject?.id.uuidString ?? "")" }) { _, shown in
+            // The dock takes the window of the app being listed.
+            if let app = model.chatApp { ClaudeDock.shared.use(app) }
+            if shown != nil, let project = model.selectedProject { model.resumeActiveChat(of: project) }
         }
         // The list does not survive leaving the screen.
         .onDisappear { model.closeQuickOpen(restoringFocus: false) }
@@ -170,8 +172,9 @@ struct ProjectsView: View {
     private func editorColumn(_ project: DevProject) -> some View {
         let isVisible = model.terminals(for: project.id).isVisible
         // The Claude window takes the file's place; the terminal stays below.
-        let isDocked = model.docksClaude && model.showsClaude && model.isSidebarVisible
-            && project.claudeProject != nil
+        let dockedApp = model.docksChat && model.isSidebarVisible
+            ? model.chatApp.flatMap { project.chatProject(for: $0) == nil ? nil : $0 } : nil
+        let isDocked = dockedApp != nil
 
         return GeometryReader { proxy in
             // Always leave some of the file visible above the panel. The Claude
@@ -181,7 +184,7 @@ struct ProjectsView: View {
             VStack(spacing: 0) {
                 Group {
                     if isDocked {
-                        ClaudeDockPanel { model.docksClaude = false }
+                        ClaudeDockPanel(app: dockedApp ?? .claude) { model.docksChat = false }
                     } else if let selection = model.git.selection {
                         GitDiffView(model: model, selection: selection)
                     } else {
@@ -358,7 +361,7 @@ struct ProjectsView: View {
         #if DEBUG
         if let view = ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_SIDEBAR"] {
             model.sidebarMode = view == "git" ? .sourceControl
-                : view == "claude" ? .claude : view == "database" ? .database : .explorer
+                : view == "claude" ? .claude : view == "codex" ? .codex : view == "database" ? .database : .explorer
         }
         if ProcessInfo.processInfo.environment["MACPULSE_DATABASE_SHEET"] != nil {
             model.selectedProject.map(model.newDatabaseConnection)
@@ -401,7 +404,7 @@ struct ProjectsView: View {
             }
         }
         if ProcessInfo.processInfo.environment["MACPULSE_CLAUDE_DOCK"] != nil {
-            model.docksClaude = true
+            model.docksChat = true
         }
         if let path = ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_SELECT"] {
             model.reveal(relativePath: path)

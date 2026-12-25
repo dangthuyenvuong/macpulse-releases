@@ -1,38 +1,62 @@
 import ApplicationServices
 import Foundation
+import MacPulseCore
 
-/// Closes the Claude app's two side columns while its window is docked, where
-/// space is short, and opens the same ones again afterwards. The left one has a
-/// menu item; the right one only a button in the page. Both are found by their
-/// English names, which are Claude's own and may change.
+/// Closes a chat app's side columns while its window is docked, where space is
+/// short, and opens the same ones again afterwards. Claude's left one has a
+/// menu item; the others only a button in the page. All are found by their
+/// English names, which are the apps' own and may change. A button is pressed
+/// only when its name, or its state, says the column is open.
 enum ClaudePanels {
     struct Hidden: Sendable {
         var sidebar = false
         /// Names of the right-hand buttons that were pressed.
         var buttons: [String] = []
+
+        /// Adds what a later round closed.
+        mutating func add(_ other: Hidden) {
+            sidebar = sidebar || other.sidebar
+            buttons += other.buttons.filter { !buttons.contains($0) }
+        }
     }
 
-    /// The right-hand buttons: the name while open, and while closed.
-    private static let pairs = [
-        "hide side panel": "show side panel",
-        "hide session rail": "show session rail",
-        "hide activity panel": "show activity panel",
-    ]
-    /// One button for both states, which says which one it is in.
-    private static let toggle = "activity panel"
+    private struct Controls {
+        /// The buttons: the name while open, and while closed.
+        let pairs: [String: String]
+        /// One button for both states, which says which one it is in.
+        let toggle: String
+    }
+
+    private static func controls(_ target: ChatApp) -> Controls {
+        switch target {
+        case .claude:
+            Controls(pairs: [
+                "hide side panel": "show side panel",
+                "hide session rail": "show session rail",
+                "hide activity panel": "show activity panel",
+            ], toggle: "activity panel")
+        case .codex:
+            Controls(pairs: ["hide sidebar": "show sidebar"], toggle: "summary")
+        }
+    }
 
     /// Slow: call it away from the main actor. Cancelling returns what was
     /// closed so far.
-    static func hide(pid: pid_t) async -> Hidden {
+    static func hide(_ target: ChatApp, pid: pid_t) async -> Hidden {
+        let controls = controls(target)
         let app = application(pid)
         var hidden = Hidden()
-        hidden.sidebar = pressMenuItem("Hide Sidebar", in: app)
+        if target == .claude { hidden.sidebar = pressMenuItem("Hide Sidebar", in: app) }
         // The page is not described until an assistive app asks for it.
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        for _ in 0..<10 where !Task.isCancelled {
-            let found = buttons(in: app)
+        // ChatGPT does not take that one. This one also makes windows slow to
+        // move, so it is put back once the buttons are pressed.
+        if target == .codex { setEnhanced(true, app) }
+        defer { if target == .codex { setEnhanced(false, app) } }
+        for _ in 0..<12 where !Task.isCancelled {
+            let found = buttons(controls, in: app)
             for (element, name) in found {
-                guard pairs[name] != nil || (name == toggle && isOn(element)) else { continue }
+                guard controls.pairs[name] != nil || (name == controls.toggle && isOn(element)) else { continue }
                 if press(element) { hidden.buttons.append(name) }
             }
             if !found.isEmpty { break }
@@ -41,19 +65,35 @@ enum ClaudePanels {
         return hidden
     }
 
-    static func show(_ hidden: Hidden, pid: pid_t) async {
+    static func show(_ hidden: Hidden, of target: ChatApp, pid: pid_t) async {
+        let controls = controls(target)
         let app = application(pid)
         if hidden.sidebar { _ = pressMenuItem("Show Sidebar", in: app) }
         guard !hidden.buttons.isEmpty else { return }
         // The page redraws after the window gets its size back.
         try? await Task.sleep(for: .milliseconds(500))
-        let found = buttons(in: app)
+        if target == .codex { setEnhanced(true, app) }
+        defer { if target == .codex { setEnhanced(false, app) } }
+        var found = buttons(controls, in: app)
+        // A page that was not being described takes a moment to be.
+        for _ in 0..<6 where found.isEmpty {
+            try? await Task.sleep(for: .milliseconds(500))
+            found = buttons(controls, in: app)
+        }
         for name in hidden.buttons {
-            let wanted = pairs[name] ?? name
-            if let match = found.first(where: { $0.name == wanted && !(wanted == toggle && isOn($0.element)) }) {
+            let wanted = controls.pairs[name] ?? name
+            if let match = found.first(where: {
+                $0.name == wanted && !(wanted == controls.toggle && isOn($0.element))
+            }) {
                 _ = press(match.element)
             }
         }
+    }
+
+    private static func setEnhanced(_ isOn: Bool, _ app: AXUIElement) {
+        AXUIElementSetAttributeValue(
+            app, "AXEnhancedUserInterface" as CFString, isOn ? kCFBooleanTrue : kCFBooleanFalse
+        )
     }
 
     private static func application(_ pid: pid_t) -> AXUIElement {
@@ -71,9 +111,9 @@ enum ClaudePanels {
         return press(item)
     }
 
-    /// The right-hand buttons now on the page, open or closed.
-    private static func buttons(in app: AXUIElement) -> [(element: AXUIElement, name: String)] {
-        let names = Set(pairs.keys).union(pairs.values).union([toggle])
+    /// The column buttons now on the page, open or closed.
+    private static func buttons(_ controls: Controls, in app: AXUIElement) -> [(element: AXUIElement, name: String)] {
+        let names = Set(controls.pairs.keys).union(controls.pairs.values).union([controls.toggle])
         var queue = value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
         var result: [(element: AXUIElement, name: String)] = []
         var next = 0

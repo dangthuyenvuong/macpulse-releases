@@ -97,6 +97,13 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
                 return true
             }
 
+            // ⌘1 to ⌘9 pick a project by its place in the tabs.
+            if flags == .command, let number = Int(key), (1...9).contains(number) {
+                guard model.projects.indices.contains(number - 1) else { return false }
+                model.select(model.projects[number - 1].id)
+                return true
+            }
+
             // Key code 50 is the backquote key.
             if event.keyCode == 50, flags == .control { return toggleTerminal(region) }
             // No terminal while a table is open.
@@ -114,7 +121,7 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
                 return toggleTerminal(region)
             case ([.command, .shift], "e"):
                 model.isSidebarVisible = true
-                model.showsClaude = false
+                model.sidebarMode = .explorer
                 DispatchQueue.main.async { [model] in model.focusExplorer() }
                 return true
             case ([.control, .shift], "g"):
@@ -244,6 +251,7 @@ struct ShortcutsSheet: View {
 
     private static let groups: [(title: String, rows: [(keys: String, action: String)])] = [
         ("Chung", [
+            ("⌘1 … ⌘9", "Chuyển sang dự án theo thứ tự tab"),
             ("⌘P", "Mở file nhanh (↑ ↓ chọn, ↩ mở, Esc đóng)"),
             ("⌘B", "Ẩn/hiện cây thư mục"),
             ("⌘J hoặc ⌃`", "Ẩn/hiện terminal"),
