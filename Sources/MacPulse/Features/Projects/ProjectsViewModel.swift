@@ -74,13 +74,16 @@ final class ProjectsViewModel {
     @ObservationIgnored private(set) lazy var databases = DatabaseModel(store: DatabaseStore(
         fileURL: store.fileURL.deletingLastPathComponent().appendingPathComponent("databases.json")
     ))
-    /// Which view the left column shows.
-    var sidebarMode = ProjectsViewModel.savedSidebarMode() {
-        didSet {
-            UserDefaults.standard.set(sidebarMode.rawValue, forKey: "projects.sidebarMode")
-            if sidebarMode != .sourceControl { git.closeDiff() }
+    /// Which view the left column shows; each project keeps its own.
+    var sidebarMode: ProjectSidebarMode {
+        get { list.selectedID.flatMap { sidebarModes[$0] } ?? .explorer }
+        set {
+            guard let id = list.selectedID else { return }
+            sidebarModes[id] = newValue
+            if newValue != .sourceControl { git.closeDiff() }
         }
     }
+    private var sidebarModes: [UUID: ProjectSidebarMode] = [:]
     var showsClaude: Bool {
         get { sidebarMode == .claude }
         set { sidebarMode = newValue ? .claude : .explorer }
@@ -153,7 +156,8 @@ final class ProjectsViewModel {
         watchRunningCommands()
     }
 
-    private static func savedSidebarMode() -> ProjectSidebarMode {
+    /// The one view all projects shared before each kept its own.
+    private static func sharedSidebarMode() -> ProjectSidebarMode {
         let defaults = UserDefaults.standard
         if let mode = defaults.string(forKey: "projects.sidebarMode").flatMap(ProjectSidebarMode.init) {
             return mode
@@ -165,8 +169,10 @@ final class ProjectsViewModel {
     // MARK: - Restore
 
     private func restore(_ saved: [String: AppState.Project]) {
+        let sharedMode = Self.sharedSidebarMode()
         for project in list.projects {
             guard let state = saved[project.id.uuidString] else { continue }
+            sidebarModes[project.id] = state.sidebarMode.flatMap(ProjectSidebarMode.init) ?? sharedMode
             expanded[project.id] = state.expanded
             var tabs = state.tabs ?? EditorTabs()
             // State saved before there were tabs has only the one file.
@@ -253,6 +259,7 @@ final class ProjectsViewModel {
         for project in list.projects {
             var state = AppState.Project()
             state.expanded = expanded[project.id] ?? []
+            state.sidebarMode = (sidebarModes[project.id] ?? .explorer).rawValue
             state.openFile = editors[project.id]?.active
             state.tabs = editors[project.id]
             state.selection = selections[project.id]
@@ -458,6 +465,7 @@ final class ProjectsViewModel {
         gitStatuses = [:]
         runConfigurations = [:]
         list.selectedID = id
+        if sidebarMode != .sourceControl { git.closeDiff() }
         persist()
         refresh()
     }
@@ -473,6 +481,7 @@ final class ProjectsViewModel {
         let closed = editors.removeValue(forKey: id)?.paths ?? []
         release(closed)
         selections[id] = nil
+        sidebarModes[id] = nil
         folderCache[id] = nil
         pendingTerminals[id] = nil
         edit = nil
