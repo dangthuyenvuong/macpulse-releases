@@ -240,6 +240,25 @@ final class ProjectsViewModel {
         restore(AppStateController.shared.state.projects)
         attachTerminals(closingUnlisted: listIsLoaded)
         watchRunningCommands()
+        watchChatActivity()
+    }
+
+    /// The chats working or lately finished, of every project.
+    var chatActivity: [ChatApp: [ChatActivity]] = [:]
+    /// Whether the Projects screen is the one shown.
+    @ObservationIgnored var isOnScreen = false
+
+    func markTrackingStart() {
+        list.chatSeenSince = Date()
+        persist()
+    }
+
+    /// Writes only when it changes what is unread.
+    func markChatSeen(_ sessionID: String, app: ChatApp) {
+        guard let chat = chatActivity[app]?.first(where: { $0.id == sessionID }),
+              list.isUnread(chat, app: app), let finished = chat.finishedAt else { return }
+        list.markChatSeen(sessionID, upTo: finished)
+        persist()
     }
 
     /// The one view all projects shared before each kept its own.
@@ -721,6 +740,7 @@ final class ProjectsViewModel {
     /// Brings up the chat's app on it, starting the app if needed. Without the
     /// app, the chat opens in a terminal.
     func showInApp(_ chat: ChatSession, in project: DevProject) {
+        markChatSeen(chat.id, app: chat.app)
         guard let url = chat.desktopURL, open(url, in: chat.app) else { return openInTerminal(chat, in: project) }
         if docksChat { ClaudeDock.shared.placeWhenReady() }
     }

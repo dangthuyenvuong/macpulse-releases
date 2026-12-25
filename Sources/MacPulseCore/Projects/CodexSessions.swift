@@ -17,6 +17,16 @@ public actor CodexCatalog: ChatCatalog {
     /// What each log file last said was on screen, kept until it changes.
     private var focusCache: [URL: (date: Date, focus: (id: String, date: Date)?)] = [:]
 
+    /// How each transcript ends, kept until it changes.
+    private var endCache: [String: (date: Date, end: TurnEnd)] = [:]
+
+    enum TurnEnd: Equatable {
+        case working
+        case finished(Date)
+        /// Stopped by the user, or nothing to tell.
+        case other
+    }
+
     private struct Thread {
         let id: String
         let directory: String
@@ -96,21 +106,59 @@ public actor CodexCatalog: ChatCatalog {
         return result
     }
 
+    public func activity() -> [ChatActivity] {
+        let now = Date()
+        var paths: [String: String?] = [:]
+        // Only the latest used can have something new.
+        return threads().prefix(40).compactMap { thread in
+            var url = URL(fileURLWithPath: thread.transcript)
+            url.removeAllCachedResourceValues()
+            guard !thread.isArchived,
+                  let date = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+                      .contentModificationDate,
+                  now.timeIntervalSince(date) < ChatActivity.unreadLifetime
+            else { return nil }
+            if endCache[thread.transcript]?.date != date {
+                endCache[thread.transcript] = (date, Self.turnEnd(Self.end(of: url)))
+            }
+            let project = paths[thread.directory] ?? Self.projectPath(of: thread.directory)
+            paths[thread.directory] = project
+            guard let project, let end = endCache[thread.transcript]?.end else { return nil }
+            switch end {
+            case .working:
+                guard now.timeIntervalSince(date) < Self.turnTimeout else { return nil }
+                return ChatActivity(id: thread.id, project: project, isBusy: true, finishedAt: nil)
+            case .finished(let finished):
+                return ChatActivity(id: thread.id, project: project, isBusy: false, finishedAt: finished)
+            case .other:
+                return nil
+            }
+        }
+    }
+
     /// Whether the last turn in a transcript's end is still going.
     static func isWorking(_ data: Data) -> Bool {
+        turnEnd(data) == .working
+    }
+
+    static func turnEnd(_ data: Data) -> TurnEnd {
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         for line in data.split(separator: 0x0A).reversed() {
             guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
                   object["type"] as? String == "event_msg",
                   let kind = (object["payload"] as? [String: Any])?["type"] as? String
             else { continue }
             switch kind {
-            case "task_started": return true
-            case "task_complete", "turn_aborted": return false
+            case "task_started": return .working
+            case "task_complete":
+                let date = (object["timestamp"] as? String).flatMap { try? format.parse($0) }
+                return date.map(TurnEnd.finished) ?? .other
+            case "turn_aborted": return .other
             default: continue
             }
         }
         // A long turn has pushed its start out of what was read.
-        return data.count >= tail
+        return data.count >= tail ? .working : .other
     }
 
     public func focusedSession() -> (id: String, date: Date)? {

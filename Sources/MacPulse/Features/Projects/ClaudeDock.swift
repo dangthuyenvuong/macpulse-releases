@@ -110,6 +110,9 @@ final class ClaudeDock {
     static func isRunning(_ app: ChatApp) -> Bool { running(app) != nil }
 
     /// Docks another app over the one before, which stays where it is, behind.
+    /// Whether this app's window is the one laid over the dock area.
+    func isShowing(_ app: ChatApp) -> Bool { targetApp == app && docked[app] != nil }
+
     func use(_ newApp: ChatApp) {
         guard newApp != targetApp else { return }
         retry?.cancel()

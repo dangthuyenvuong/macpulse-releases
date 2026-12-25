@@ -29,6 +29,9 @@ struct ChatSidebar: View {
         VStack(alignment: .leading, spacing: 6) {
             searchField
                 .padding(.horizontal, 10)
+            NewChatButton { model.newChat(app, in: project) }
+                .disabled(chatProject == nil)
+                .padding(.horizontal, 10)
             if chatProject == nil {
                 suggestions
             } else {
@@ -173,6 +176,7 @@ struct ChatSidebar: View {
                             isActive: model.activeChat(app, of: project.id) == session.id,
                             isOpen: model.isClaudeSessionOpen(session.id, in: project.id),
                             isBusy: busy.contains(session.id),
+                            isUnread: !busy.contains(session.id) && model.isUnread(session.id, app: app),
                             exists: FileManager.default.fileExists(atPath: session.directory)
                         ) {
                             clicked = (session.id, Date())
@@ -205,11 +209,42 @@ struct ChatSidebar: View {
     }
 }
 
+/// Starts a chat, as wide as the column so it is easy to find and hit.
+private struct NewChatButton: View {
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("Chat mới")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(
+                Color.white.opacity(isHovered && isEnabled ? 0.18 : 0.1),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.4)
+        .onHover { isHovered = $0 }
+    }
+}
+
 private struct ChatSessionRow: View {
     let session: ChatSession
     let isActive: Bool
     let isOpen: Bool
     let isBusy: Bool
+    /// Finished since it was last looked at.
+    let isUnread: Bool
     let exists: Bool
     let action: () -> Void
     let onPin: () -> Void
@@ -244,10 +279,17 @@ private struct ChatSessionRow: View {
                 }
                 .frame(width: 14, height: 16)
                 Text(session.title)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12, weight: isUnread ? .bold : .regular))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if isUnread {
+                    Circle()
+                        // Blue would be lost on the blue of the open chat.
+                        .fill(isActive ? Color.white : Theme.selection)
+                        .frame(width: 7, height: 7)
+                        .accessibilityLabel("Chưa xem")
+                }
                 if isOpen {
                     Circle()
                         .fill(Theme.green)

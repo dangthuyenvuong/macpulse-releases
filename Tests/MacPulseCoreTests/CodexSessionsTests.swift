@@ -72,6 +72,12 @@ struct CodexSessionsTests {
         #expect(!CodexCatalog.isWorking(data([])))
     }
 
+    @Test("A completed turn says when it ended")
+    func finished() {
+        let line = #"{"timestamp":"2026-01-02T03:04:05.000Z","type":"event_msg","payload":{"type":"task_complete"}}"#
+        #expect(CodexCatalog.turnEnd(Data(line.utf8)) == .finished(Date(timeIntervalSince1970: 1_767_323_045)))
+    }
+
     @Test("Reads the chat on screen from the app's log")
     func focus() {
         let id = UUID().uuidString.lowercased()

@@ -43,6 +43,10 @@ public struct DevProjectList: Codable, Equatable, Sendable {
     public var chatPins: [String: Bool]?
     /// The chat last open in each project, keyed by the project's id.
     public var activeChats: [String: String]?
+    /// Up to when each finished chat was seen here.
+    public var chatSeen: [String: Date]?
+    /// When that began to be noted; what finished earlier is not unread.
+    public var chatSeenSince: Date?
 
     public init(projects: [DevProject] = [], selectedID: UUID? = nil) {
         self.projects = projects
@@ -103,6 +107,17 @@ public struct DevProjectList: Codable, Equatable, Sendable {
         var pins = chatPins ?? [:]
         pins[id] = pinned == appValue ? nil : pinned
         chatPins = pins.isEmpty ? nil : pins
+    }
+
+    public func isUnread(_ chat: ChatActivity, app: ChatApp, now: Date = Date()) -> Bool {
+        // Claude says itself when a chat was last brought up.
+        chat.isUnread(seen: chatSeen?[chat.id], since: app == .claude ? nil : chatSeenSince, now: now)
+    }
+
+    public mutating func markChatSeen(_ id: String, upTo date: Date, now: Date = Date()) {
+        var seen = (chatSeen ?? [:]).filter { now.timeIntervalSince($0.value) < ChatActivity.unreadLifetime }
+        seen[id] = date
+        chatSeen = seen
     }
 
     /// Moves a tab to a position in the row.

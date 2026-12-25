@@ -77,6 +77,8 @@ public protocol ChatCatalog: Sendable {
     func sessions(of path: String, pins: [String: Bool]) async -> [ChatSession]
     /// The chats the AI is working on right now.
     func busySessionIDs() async -> Set<String>
+    /// The chats working or lately finished, of every project.
+    func activity() async -> [ChatActivity]
     /// The chat the desktop app showed last, and when it was brought up.
     func focusedSession() async -> (id: String, date: Date)?
 }

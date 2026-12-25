@@ -7,6 +7,7 @@ struct ProjectTab: View {
     let isSelected: Bool
     /// Terminals running a command; idle ones do not count.
     let runningCount: Int
+    let chats: ChatCounts
     let onSelect: () -> Void
     /// The pointer's distance from the window's left edge while the tab is dragged.
     let onDrag: (CGFloat) -> Void
@@ -35,6 +36,16 @@ struct ProjectTab: View {
                             .background(Color.green, in: Capsule())
                             .help("\(runningCount) terminal đang chạy lệnh")
                             .accessibilityLabel("\(runningCount) terminal đang chạy lệnh")
+                    }
+                    if chats.busy > 0 {
+                        CountBadge(count: chats.busy, color: Theme.chatBusy)
+                            .help("\(chats.busy) chat đang chạy")
+                            .accessibilityLabel("\(chats.busy) chat đang chạy")
+                    }
+                    if chats.unread > 0 {
+                        CountBadge(count: chats.unread, color: Theme.selection)
+                            .help("\(chats.unread) chat chưa xem")
+                            .accessibilityLabel("\(chats.unread) chat chưa xem")
                     }
                 }
                 .foregroundStyle(isSelected ? Color.white : Theme.secondaryText)
@@ -66,6 +77,21 @@ struct ProjectTab: View {
             }
             Button("Gỡ khỏi danh sách", action: onRemove)
         }
+    }
+}
+
+/// A small number in a circle, or a capsule for more than one digit.
+struct CountBadge: View {
+    let count: Int
+    let color: Color
+
+    var body: some View {
+        Text(count > 99 ? "99+" : "\(count)")
+            .font(.system(size: 8.5, weight: .bold).monospacedDigit())
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 3)
+            .frame(minWidth: 13, minHeight: 13)
+            .background(color, in: Capsule())
     }
 }
 

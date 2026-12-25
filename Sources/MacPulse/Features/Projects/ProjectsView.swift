@@ -72,7 +72,11 @@ struct ProjectsView: View {
             if shown != nil, let project = model.selectedProject { model.resumeActiveChat(of: project) }
         }
         // The list does not survive leaving the screen.
-        .onDisappear { model.closeQuickOpen(restoringFocus: false) }
+        .onDisappear {
+            model.isOnScreen = false
+            model.closeQuickOpen(restoringFocus: false)
+        }
+        .onAppear { model.isOnScreen = true }
         .sheet(isPresented: Binding(
             get: { model.isShowingShortcuts },
             set: { model.isShowingShortcuts = $0 }
@@ -204,6 +208,7 @@ struct ProjectsView: View {
                     project: project,
                     isSelected: project.id == model.list.selectedID,
                     runningCount: model.runningTerminalCount(in: project.id),
+                    chats: model.chatCounts(in: project),
                     onSelect: { model.select(project.id) },
                     onDrag: { drag(project.id, to: $0) },
                     onRemove: { removeTarget = project }

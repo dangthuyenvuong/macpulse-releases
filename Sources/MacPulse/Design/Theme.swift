@@ -10,6 +10,8 @@ enum Theme {
     static let divider = Color.white.opacity(0.075)
     static let secondaryText = Color.white.opacity(0.62)
     static let tertiaryText = Color.white.opacity(0.40)
+    /// The orange of Claude Code's star, for chats at work.
+    static let chatBusy = Color(red: 0.85, green: 0.47, blue: 0.34)
     static let selection = Color(red: 0.04, green: 0.48, blue: 0.98)
     static let iconBlue = Color(red: 0.12, green: 0.54, blue: 1.0)
 

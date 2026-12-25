@@ -15,6 +15,9 @@ public actor ClaudeCatalog: ChatCatalog {
     /// When each desktop record was last on screen, kept until its file changes.
     private var focusCache: [URL: (date: Date, id: String?, focused: Double)] = [:]
 
+    /// Parsed desktop records, kept until their file changes.
+    private var recordCache: [URL: (date: Date, id: String, session: DesktopSession)] = [:]
+
     private struct Head {
         var directory: String?
         var title: String?
@@ -33,6 +36,9 @@ public actor ClaudeCatalog: ChatCatalog {
         var isPinned: Bool
         var isArchived: Bool
         var priorIDs: [String]
+        var directory: String?
+        var finished: Date?
+        var focused: Date?
     }
 
     public init(transcripts: URL, desktop: URL, live: URL) {
@@ -106,10 +112,15 @@ public actor ClaudeCatalog: ChatCatalog {
     /// The chats the AI is working on right now. Claude Code keeps one record
     /// per running process, named after its PID.
     public func busySessionIDs() -> Set<String> {
+        Set(working().keys)
+    }
+
+    /// Each working chat with the folder its process runs in.
+    private func working() -> [String: String] {
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: live, includingPropertiesForKeys: [.fileSizeKey]
         )) ?? []
-        var result: Set<String> = []
+        var result: [String: String] = [:]
         for url in urls.filter({ $0.pathExtension == "json" }).prefix(500) {
             guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 100_000,
                   let data = try? Data(contentsOf: url),
@@ -120,9 +131,35 @@ public actor ClaudeCatalog: ChatCatalog {
                   let pid = (object["pid"] as? Int).flatMap(pid_t.init(exactly:)), pid > 0,
                   kill(pid, 0) == 0 || errno == EPERM
             else { continue }
-            result.insert(id)
+            result[id] = object["cwd"] as? String ?? ""
         }
         return result
+    }
+
+    /// Only a chat the desktop app has a record of can be told apart as unread:
+    /// it says when the last turn ended and when the chat was last brought up.
+    public func activity() -> [ChatActivity] {
+        let known = desktopSessions()
+        let busy = working()
+        let replaced = Set(known.values.flatMap(\.priorIDs))
+        // A record can outlive its transcript, and such a chat is not listed.
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: transcripts, includingPropertiesForKeys: nil
+        )) ?? []
+        let listed = Set(folders.prefix(500).flatMap { files(in: $0).map(\.id) })
+        return listed.subtracting(replaced).compactMap { id in
+            let record = known[id]
+            let isBusy = busy[id] != nil
+            guard record?.isArchived != true, isBusy || record?.finished != nil,
+                  let directory = record?.origin ?? record?.directory ?? busy[id],
+                  let project = Self.projectPath(of: directory)
+            else { return nil }
+            return ChatActivity(
+                id: id, project: project, isBusy: isBusy,
+                finishedAt: isBusy ? nil : record?.finished, seenAt: record?.focused
+            )
+        }
+        .sorted { $0.id < $1.id }
     }
 
     /// The chat the desktop app showed last, which is the open one, and when it
@@ -251,27 +288,41 @@ public actor ClaudeCatalog: ChatCatalog {
     private func desktopSessions() -> [String: DesktopSession] {
         var result: [String: DesktopSession] = [:]
         let enumerator = FileManager.default.enumerator(
-            at: desktop, includingPropertiesForKeys: [.fileSizeKey]
+            at: desktop, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]
         )
         var seen = 0
         while let url = enumerator?.nextObject() as? URL, seen < 5_000 {
             seen += 1
             guard url.pathExtension == "json", url.lastPathComponent.hasPrefix("local_"),
-                  let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 5_000_000,
-                  let data = try? Data(contentsOf: url),
+                  let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+                  let size = values.fileSize, size <= 5_000_000,
+                  let modified = values.contentModificationDate
+            else { continue }
+            if let cached = recordCache[url], cached.date == modified {
+                result[cached.id] = cached.session
+                continue
+            }
+            guard let data = try? Data(contentsOf: url),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let id = object["cliSessionId"] as? String
             else { continue }
-            let milliseconds = object["lastActivityAt"] as? Double
-            result[id] = DesktopSession(
+            func date(_ key: String) -> Date? {
+                (object[key] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
+            }
+            let session = DesktopSession(
                 title: (object["title"] as? String).flatMap(Self.oneLine),
                 origin: object["originCwd"] as? String,
-                date: milliseconds.map { Date(timeIntervalSince1970: $0 / 1000) },
+                date: date("lastActivityAt"),
                 // "Starred" in the record is what the app shows as pinned.
                 isPinned: object["isStarred"] as? Bool ?? false,
                 isArchived: object["isArchived"] as? Bool ?? false,
-                priorIDs: object["priorCliSessionIds"] as? [String] ?? []
+                priorIDs: object["priorCliSessionIds"] as? [String] ?? [],
+                directory: object["cwd"] as? String,
+                finished: date("lastTurnEdgeAt"),
+                focused: date("lastFocusedAt")
             )
+            recordCache[url] = (modified, id, session)
+            result[id] = session
         }
         return result
     }

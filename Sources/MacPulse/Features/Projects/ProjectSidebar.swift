@@ -94,7 +94,28 @@ struct ProjectSidebar: View {
         viewTab("Database", icon: "cylinder.split.1x2", mode: .database)
         viewTab("Công việc", icon: "checklist", mode: .boards)
         viewTab("Claude Code", icon: "sparkles", app: .claude, mode: .claude)
+            .overlay { chatBadges(.claude) }
         viewTab("ChatGPT", icon: "bubble.left.and.bubble.right", app: .codex, mode: .codex)
+            .overlay { chatBadges(.codex) }
+    }
+
+    /// Unread chats at the top of the app's icon, working ones at the bottom.
+    private func chatBadges(_ app: ChatApp) -> some View {
+        let counts = model.chatCounts(app, in: project)
+        return ZStack {
+            if counts.unread > 0 {
+                CountBadge(count: counts.unread, color: Theme.selection)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
+            if counts.busy > 0 {
+                CountBadge(count: counts.busy, color: Theme.chatBusy)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+        }
+        .padding(-2)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(counts.summary)
     }
 
     /// The chat views have their own row below, and the boards need none.
@@ -121,6 +142,11 @@ struct ProjectSidebar: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Theme.secondaryText)
                 .lineLimit(1)
+                .fixedSize()
+            Text(model.chatCounts(app, in: project).summary)
+                .font(.system(size: 10.5).monospacedDigit())
+                .foregroundStyle(Theme.tertiaryText)
+                .lineLimit(1)
             Spacer(minLength: 0)
             headerButton(
                 model.docksChat ? "Tách cửa sổ \(app.appName)" : "Gắn cửa sổ \(app.appName) vào bên phải",
@@ -129,8 +155,6 @@ struct ProjectSidebar: View {
                 model.docksChat.toggle()
                 if model.docksChat { DispatchQueue.main.async { ClaudeDock.shared.show() } }
             }
-            headerButton("Chat mới", icon: "plus.bubble") { model.newChat(app, in: project) }
-                .disabled(project.chatProject(for: app) == nil)
             headerButton("Làm mới", icon: "arrow.clockwise") { chatReload += 1 }
         }
         .padding(.horizontal, 10)
