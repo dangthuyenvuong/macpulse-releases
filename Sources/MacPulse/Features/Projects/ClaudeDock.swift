@@ -460,6 +460,13 @@ private struct ScreenFrameReader: NSViewRepresentable {
             report()
         }
 
+        /// Resizing the terminal below changes this area but not the window.
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
+            // Once the views around it have moved too.
+            DispatchQueue.main.async { [weak self] in self?.report() }
+        }
+
         @objc private func report() {
             // A full screen window has its own space, which Claude is not on.
             guard let window, !window.styleMask.contains(.fullScreen), bounds.width > 1 else { return }

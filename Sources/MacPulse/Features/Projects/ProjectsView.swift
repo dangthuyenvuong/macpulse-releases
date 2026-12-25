@@ -33,14 +33,8 @@ struct ProjectsView: View {
                                 .frame(width: min(sidebarWidth, maximum))
                             ResizeHandle(kind: .width, size: $sidebarWidth, range: 180...maximum)
                         }
-                        Group {
-                            if model.docksClaude, model.showsClaude, model.isSidebarVisible, project.claudeProject != nil {
-                                ClaudeDockPanel { model.docksClaude = false }
-                            } else {
-                                editorColumn(project)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        editorColumn(project)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
             } else {
@@ -175,14 +169,20 @@ struct ProjectsView: View {
 
     private func editorColumn(_ project: DevProject) -> some View {
         let isVisible = model.terminals(for: project.id).isVisible
+        // The Claude window takes the file's place; the terminal stays below.
+        let isDocked = model.docksClaude && model.showsClaude && model.isSidebarVisible
+            && project.claudeProject != nil
 
         return GeometryReader { proxy in
-            // Always leave some of the file visible above the panel.
-            let maximum = max(100, proxy.size.height - 120)
+            // Always leave some of the file visible above the panel. The Claude
+            // window cannot be made lower than 400 points.
+            let maximum = max(100, proxy.size.height - (isDocked ? 400 : 120))
 
             VStack(spacing: 0) {
                 Group {
-                    if let selection = model.git.selection {
+                    if isDocked {
+                        ClaudeDockPanel { model.docksClaude = false }
+                    } else if let selection = model.git.selection {
                         GitDiffView(model: model, selection: selection)
                     } else {
                         viewer(project)
