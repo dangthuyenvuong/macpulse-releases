@@ -92,7 +92,10 @@ struct CodexSessionsTests {
         #expect(list.projects[0].chatProject(for: .claude) == "/a")
         #expect(list.projects[0].chatProject(for: .codex) == "/b")
         #expect(list.activeChat(app: .claude, of: id) == "1" && list.activeChat(app: .codex, of: id) == "2")
+        // A closed tab keeps its chats; forgetting the project drops them.
         list.remove(id)
+        #expect(list.activeChat(app: .codex, of: id) == "2")
+        list.forget(id)
         #expect(list.activeChats?.isEmpty ?? true)
         #expect(ChatApp.codex.newChatURL(folder: "/w/a+b")?.absoluteString == "codex://threads/new?path=/w/a%2Bb")
     }

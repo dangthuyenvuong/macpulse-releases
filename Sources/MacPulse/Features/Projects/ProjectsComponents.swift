@@ -8,6 +8,8 @@ struct ProjectTab: View {
     /// Terminals running a command; idle ones do not count.
     let runningCount: Int
     let onSelect: () -> Void
+    /// The pointer's distance from the window's left edge while the tab is dragged.
+    let onDrag: (CGFloat) -> Void
     let onRemove: () -> Void
     @State private var isHovered = false
 
@@ -42,6 +44,7 @@ struct ProjectTab: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .overlay { TabDragArea(onPress: onSelect, onDrag: onDrag) }
             .help(project.path)
 
             IconButton(
@@ -62,6 +65,58 @@ struct ProjectTab: View {
                 NSWorkspace.shared.activateFileViewerSelecting([project.url])
             }
             Button("Gỡ khỏi danh sách", action: onRemove)
+        }
+    }
+}
+
+/// Takes the left button over a tab: a press selects it and a drag moves it.
+/// A real view, because dragging in the title bar would otherwise move the window.
+struct TabDragArea: NSViewRepresentable {
+    let onPress: () -> Void
+    let onDrag: (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> DragView { DragView() }
+
+    func updateNSView(_ view: DragView, context: Context) {
+        view.onPress = onPress
+        view.onDrag = onDrag
+    }
+
+    final class DragView: NSView {
+        var onPress: () -> Void = {}
+        var onDrag: (CGFloat) -> Void = { _ in }
+        private var startX: CGFloat?
+        private var isDragging = false
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        /// Right clicks, hovering and scrolling stay with the tab underneath.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent, event.type == .leftMouseDown,
+                  !event.modifierFlags.contains(.control)
+            else { return nil }
+            return super.hitTest(point)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            startX = event.locationInWindow.x
+            isDragging = false
+            onPress()
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let startX else { return }
+            let x = event.locationInWindow.x
+            // A shaky click is not a drag.
+            guard isDragging || abs(x - startX) > 4 else { return }
+            isDragging = true
+            autoscroll(with: event)
+            onDrag(x)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            startX = nil
         }
     }
 }

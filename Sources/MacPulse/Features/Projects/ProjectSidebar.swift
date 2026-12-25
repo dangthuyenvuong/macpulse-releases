@@ -3,7 +3,7 @@ import MacPulseCore
 import SwiftUI
 
 enum ProjectSidebarMode: String {
-    case explorer, claude, codex, sourceControl, database
+    case explorer, claude, codex, sourceControl, database, boards
 
     /// The chat app this view lists.
     var chatApp: ChatApp? {
@@ -26,7 +26,9 @@ struct ProjectSidebar: View {
         VStack(spacing: 0) {
             viewTabs
 
-            if let app = model.chatApp {
+            if model.sidebarMode == .boards {
+                WorkBoardSidebar(model: model).id(project.id)
+            } else if let app = model.chatApp {
                 chatActions(app)
                 // Each app keeps its own list, search and marks.
                 ChatSidebar(model: model, project: project, app: app, reload: chatReload)
@@ -69,32 +71,47 @@ struct ProjectSidebar: View {
     }
 
     private var viewTabs: some View {
-        HStack(spacing: 4) {
-            viewTab("Explorer", icon: "folder", shortcut: "⇧⌘E", mode: .explorer)
-            viewTab("Source Control", icon: "arrow.triangle.branch", shortcut: "⌃⇧G", mode: .sourceControl)
-                .overlay(alignment: .topTrailing) { changeBadge }
-            viewTab("Database", icon: "cylinder.split.1x2", mode: .database)
-            viewTab("Claude Code", icon: "sparkles", app: .claude, mode: .claude)
-            viewTab("ChatGPT", icon: "bubble.left.and.bubble.right", app: .codex, mode: .codex)
-            Spacer()
-            if model.chatApp != nil {
-                // The chat views have their own row below.
-                EmptyView()
-            } else if model.sidebarMode == .database {
-                headerButton("Kết nối mới", icon: "plus") {
-                    model.newDatabaseConnection(in: project)
-                }
-            } else if model.sidebarMode == .sourceControl {
-                headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
-            } else {
-                headerButton("File mới", icon: "doc.badge.plus", shortcut: "⌘N") { create(isFolder: false) }
-                headerButton("Thư mục mới", icon: "folder.badge.plus", shortcut: "⇧⌘N") { create(isFolder: true) }
-                headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
-                headerButton("Thu gọn tất cả", icon: "square.on.square") { model.collapseAll() }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                modes
+                Spacer(minLength: 0)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) { modes }
+                HStack(spacing: 2) { actions }
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 4)
         .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private var modes: some View {
+        viewTab("Explorer", icon: "folder", shortcut: "⇧⌘E", mode: .explorer)
+        viewTab("Source Control", icon: "arrow.triangle.branch", shortcut: "⌃⇧G", mode: .sourceControl)
+            .overlay(alignment: .topTrailing) { changeBadge }
+        viewTab("Database", icon: "cylinder.split.1x2", mode: .database)
+        viewTab("Công việc", icon: "checklist", mode: .boards)
+        viewTab("Claude Code", icon: "sparkles", app: .claude, mode: .claude)
+        viewTab("ChatGPT", icon: "bubble.left.and.bubble.right", app: .codex, mode: .codex)
+    }
+
+    /// The chat views have their own row below, and the boards need none.
+    @ViewBuilder
+    private var actions: some View {
+        if model.sidebarMode == .database {
+            headerButton("Kết nối mới", icon: "plus") {
+                model.newDatabaseConnection(in: project)
+            }
+        } else if model.sidebarMode == .sourceControl {
+            headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
+        } else if model.sidebarMode == .explorer {
+            headerButton("File mới", icon: "doc.badge.plus", shortcut: "⌘N") { create(isFolder: false) }
+            headerButton("Thư mục mới", icon: "folder.badge.plus", shortcut: "⇧⌘N") { create(isFolder: true) }
+            headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
+            headerButton("Thu gọn tất cả", icon: "square.on.square") { model.collapseAll() }
+        }
     }
 
     /// Which app's chats are listed, and what can be done with them.
@@ -160,8 +177,7 @@ struct ProjectSidebar: View {
             }
                 .frame(width: 30, height: 30)
                 .background(
-                    !isSelected ? .clear
-                        : mode == .explorer && model.focus == .explorer ? Theme.selection : Theme.cardBackgroundStrong,
+                    isSelected ? Theme.cardBackgroundStrong : .clear,
                     in: RoundedRectangle(cornerRadius: 7)
                 )
                 .contentShape(Rectangle())

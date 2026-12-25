@@ -26,6 +26,7 @@ struct DevProjectListTests {
         list.remove(list.projects[0].id)
         try store.save(list)
         #expect(try store.load().projects.isEmpty)
+        #expect(try store.load().closedProjects.map(\.path) == [root.standardizedFileURL.path])
         #expect(FileManager.default.fileExists(atPath: root.path))
     }
 
@@ -42,6 +43,51 @@ struct DevProjectListTests {
         list.remove(list.projects[0].id)
         #expect(list.selectedID == list.projects[0].id)
         #expect(list.projects.map(\.name) == ["b", "c"])
+    }
+
+    @Test("Tabs are reordered without changing the selection")
+    func reordering() {
+        var list = DevProjectList()
+        for path in ["/tmp/a", "/tmp/b", "/tmp/c"] {
+            list.add(URL(fileURLWithPath: path))
+        }
+        let a = list.projects[0].id
+        list.reorder(a, to: 2)
+        #expect(list.projects.map(\.name) == ["b", "c", "a"])
+        list.reorder(a, to: -1)
+        #expect(list.projects.map(\.name) == ["a", "b", "c"])
+        list.reorder(a, to: 9)
+        #expect(list.projects.map(\.name) == ["b", "c", "a"])
+        list.reorder(UUID(), to: 0)
+        #expect(list.projects.map(\.name) == ["b", "c", "a"])
+        #expect(list.selectedID == list.projects[1].id)
+    }
+
+    @Test("A closed project is remembered, reopened as it was, and can be forgotten")
+    func history() {
+        var list = DevProjectList()
+        for path in ["/tmp/a", "/tmp/b"] {
+            list.add(URL(fileURLWithPath: path))
+        }
+        let a = list.projects[0].id
+        list.setChatProject("/tmp/claude", app: .claude, for: a)
+        list.activeChats = [a.uuidString: "chat"]
+
+        list.remove(a)
+        #expect(list.known.map(\.name) == ["b", "a"])
+
+        list.add(URL(fileURLWithPath: "/tmp/a"))
+        #expect(list.selectedID == a)
+        #expect(list.projects.last?.claudeProject == "/tmp/claude")
+        #expect(list.activeChats?[a.uuidString] == "chat")
+        #expect(list.closed == nil)
+
+        list.forget(a)
+        #expect(list.known.count == 2)
+        list.remove(a)
+        list.forget(a)
+        #expect(list.known.map(\.name) == ["b"])
+        #expect(list.activeChats?[a.uuidString] == nil)
     }
 }
 

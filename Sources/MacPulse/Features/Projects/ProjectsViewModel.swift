@@ -75,6 +75,42 @@ final class ProjectsViewModel {
         fileURL: store.fileURL.deletingLastPathComponent().appendingPathComponent("databases.json")
     ))
     /// Which view the left column shows; each project keeps its own.
+    private(set) var workBoards: WorkBoards?
+    private var loadedBoardsID: UUID?
+
+    private func boardStore(_ id: UUID) -> WorkBoardStore {
+        WorkBoardStore(projectsFile: store.fileURL, project: id)
+    }
+
+    func loadBoards(_ id: UUID?) async {
+        guard let id, loadedBoardsID != id else { return }
+        loadedBoardsID = nil
+        workBoards = nil
+        let storage = boardStore(id)
+        do {
+            let boards = try await Task.detached(priority: .userInitiated) { try storage.load() }.value
+            guard !Task.isCancelled, list.selectedID == id else { return }
+            workBoards = boards
+            loadedBoardsID = id
+        } catch {
+            if !Task.isCancelled { errorMessage = "Không đọc được bảng công việc: \(error.localizedDescription)" }
+        }
+    }
+
+    @discardableResult
+    func updateBoards(_ change: (inout WorkBoards) -> Void) -> Bool {
+        guard let id = loadedBoardsID, list.selectedID == id, var next = workBoards else { return false }
+        change(&next)
+        do {
+            try boardStore(id).save(next)
+            workBoards = next
+            return true
+        } catch {
+            errorMessage = "Không lưu được bảng công việc: \(error.localizedDescription)"
+            return false
+        }
+    }
+
     var sidebarMode: ProjectSidebarMode {
         get { list.selectedID.flatMap { sidebarModes[$0] } ?? .explorer }
         set {
@@ -451,31 +487,54 @@ final class ProjectsViewModel {
 
     // MARK: - Tabs
 
+    /// Opens a folder or workspace in a tab, or goes to the tab it already has.
     func add(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        if let existing = list.projects.first(where: { $0.path == path }) {
+            select(existing.id)
+            return
+        }
+        resetCurrentTabState()
         list.add(url)
         persist()
         refresh()
     }
 
+    /// Projects ever opened, open tabs first.
+    var knownProjects: [DevProject] { list.known }
+
+    func isOpen(_ id: UUID) -> Bool { list.projects.contains { $0.id == id } }
+
     func select(_ id: UUID) {
         guard list.selectedID != id else { return }
-        closeQuickOpen(restoringFocus: false)
-        edit = nil
-        gitStatuses = [:]
-        runConfigurations = [:]
+        resetCurrentTabState()
         list.selectedID = id
         if sidebarMode != .sourceControl { git.closeDiff() }
         persist()
         refresh()
     }
 
+    func reorder(_ id: UUID, to index: Int) {
+        var reordered = list
+        reordered.reorder(id, to: index)
+        guard reordered != list else { return }
+        list = reordered
+        persist()
+    }
+
+    private func resetCurrentTabState() {
+        closeQuickOpen(restoringFocus: false)
+        edit = nil
+        gitStatuses = [:]
+        runConfigurations = [:]
+    }
+
+    /// Closes the tab. Its database connections and scripts stay for reopening.
     func remove(_ id: UUID) {
         terminalsByProject[id]?.sessions.forEach { $0.close() }
         terminalsByProject[id] = nil
         list.remove(id)
         DatabaseConnectionWindow.close(ifFor: id)
-        databases.removeAll(of: id)
-        scripts.removeAll(of: id)
         expanded[id] = nil
         let closed = editors.removeValue(forKey: id)?.paths ?? []
         release(closed)
@@ -486,6 +545,24 @@ final class ProjectsViewModel {
         edit = nil
         persist()
         refresh()
+    }
+
+    /// Drops a closed project along with what MacPulse saved for it.
+    func forget(_ id: UUID) {
+        guard !isOpen(id) else { return }
+        let file = boardStore(id).file
+        if FileManager.default.fileExists(atPath: file.path) {
+            do { try FileManager.default.trashItem(at: file, resultingItemURL: nil) }
+            catch { errorMessage = error.localizedDescription; return }
+        }
+        if loadedBoardsID == id {
+            loadedBoardsID = nil
+            workBoards = nil
+        }
+        databases.removeAll(of: id)
+        scripts.removeAll(of: id)
+        list.forget(id)
+        persist()
     }
 
     private func persist() {
@@ -682,7 +759,7 @@ final class ProjectsViewModel {
         if !VSCodeWorkspace.isWorkspaceFile(url.path) {
             url.appendPathExtension(VSCodeWorkspace.fileExtension)
         }
-        guard !list.projects.contains(where: { $0.path == url.standardizedFileURL.path }) else {
+        guard !list.known.contains(where: { $0.path == url.standardizedFileURL.path }) else {
             errorMessage = "Workspace này đã có trong danh sách dự án. Hãy chọn tên khác."
             return nil
         }
@@ -1083,7 +1160,7 @@ final class ProjectsViewModel {
     func openFromQuickOpen(_ file: QuickOpenFile) {
         closeQuickOpen(restoringFocus: false)
         // The docked chat window takes the editor's place.
-        if showsChat { sidebarMode = .explorer }
+        if showsChat || sidebarMode == .boards { sidebarMode = .explorer }
         openFile(file.path)
         focusEditorWhenShown(file.path)
     }
@@ -1134,7 +1211,7 @@ final class ProjectsViewModel {
         // The docked chat window hides the table, and the terminal stays below it.
         let chatCovers = docksChat && isSidebarVisible
             && chatApp.flatMap { selectedProject?.chatProject(for: $0) } != nil
-        guard !chatCovers, !prefersTerminal, git.selection == nil,
+        guard sidebarMode != .boards, !chatCovers, !prefersTerminal, git.selection == nil,
               let table = selectedFile.flatMap(TableRef.init(path:)),
               databases.connection(table.connectionID) != nil
         else { return nil }

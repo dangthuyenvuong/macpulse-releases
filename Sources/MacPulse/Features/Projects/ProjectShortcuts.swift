@@ -131,6 +131,8 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
             case (.command, "w"):
                 if region == .terminal {
                     model.requestCloseActiveTerminal()
+                } else if model.sidebarMode == .boards {
+                    model.sidebarMode = .explorer
                 } else if model.git.selection != nil {
                     model.git.closeDiff()
                 } else if let path = model.selectedFile {
@@ -142,6 +144,8 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
             default:
                 break
             }
+
+            if model.sidebarMode == .boards, region != .terminal { return false }
 
             // Key codes 33 and 30 are the square brackets.
             if flags == [.command, .shift], event.keyCode == 33 || event.keyCode == 30 {

@@ -6,7 +6,12 @@ import UniformTypeIdentifiers
 struct ProjectsView: View {
     let model: ProjectsViewModel
     @State private var removeTarget: DevProject?
+    @State private var forgetTarget: DevProject?
+    @State private var isShowingProjects = false
+    /// Where each tab is across the window, to place a dragged one.
+    @State private var tabCenters: [UUID: CGFloat] = [:]
     @AppStorage("projects.sidebarWidth") private var sidebarWidth = 250.0
+    @AppStorage("projects.boardTerminalHeight") private var boardTerminalHeight = 176.0
     @AppStorage("projects.terminalHeight") private var terminalHeight = 240.0
 
     var body: some View {
@@ -46,6 +51,9 @@ struct ProjectsView: View {
                     action: chooseFolder
                 )
             }
+        }
+        .task(id: model.sidebarMode == .boards ? model.selectedProject?.id : nil) {
+            if model.sidebarMode == .boards { await model.loadBoards(model.selectedProject?.id) }
         }
         .background(Theme.windowBackground)
         .overlay {
@@ -91,7 +99,20 @@ struct ProjectsView: View {
             Button("Hủy", role: .cancel) {}
             Button("Gỡ", role: .destructive) { model.remove(project.id) }
         } message: { project in
-            Text("“\(project.name)” chỉ bị gỡ khỏi MacPulse và các terminal của dự án sẽ đóng. Thư mục trên máy vẫn còn nguyên; script SQL của dự án sẽ vào Thùng rác." + runningWarning(project) + unsavedWarning(project))
+            Text("“\(project.name)” bị đóng tab và các terminal của dự án sẽ đóng. Thư mục trên máy vẫn còn nguyên; bạn có thể mở lại dự án từ nút “+”." + runningWarning(project) + unsavedWarning(project))
+        }
+        .alert(
+            "Xóa dự án khỏi lịch sử?",
+            isPresented: Binding(
+                get: { forgetTarget != nil },
+                set: { if !$0 { forgetTarget = nil } }
+            ),
+            presenting: forgetTarget
+        ) { project in
+            Button("Hủy", role: .cancel) {}
+            Button("Xóa", role: .destructive) { model.forget(project.id) }
+        } message: { project in
+            Text("MacPulse sẽ quên “\(project.name)” cùng các kết nối database đã lưu; bảng công việc và script SQL của dự án sẽ vào Thùng rác. Thư mục trên máy vẫn còn nguyên.")
         }
     }
 
@@ -112,11 +133,36 @@ struct ProjectsView: View {
             // Scroll only when the tabs do not fit, so "+" stays beside the last tab.
             ViewThatFits(in: .horizontal) {
                 tabs
-                ScrollView(.horizontal, showsIndicators: false) { tabs }
+                scrollingTabs
             }
 
-            IconButton(title: "Thêm dự án", icon: "plus") {
-                chooseFolder()
+            // A popover, not a menu, for the reason given in `RunMenu`.
+            IconButton(title: "Mở dự án", icon: "plus", isActive: isShowingProjects) {
+                isShowingProjects.toggle()
+            }
+            .popover(isPresented: $isShowingProjects, arrowEdge: .trailing) {
+                ProjectMenu(
+                    projects: model.knownProjects,
+                    openIDs: Set(model.projects.map(\.id)),
+                    selectedID: model.list.selectedID,
+                    onOpen: { project in
+                        isShowingProjects = false
+                        if model.isOpen(project.id) {
+                            model.select(project.id)
+                        } else {
+                            model.add(project.url)
+                        }
+                    },
+                    onForget: { project in
+                        isShowingProjects = false
+                        forgetTarget = project
+                    },
+                    onChooseFolder: {
+                        isShowingProjects = false
+                        // Let the popover close before the modal panel takes over.
+                        Task { chooseFolder() }
+                    }
+                )
             }
 
             Spacer(minLength: 0)
@@ -138,6 +184,19 @@ struct ProjectsView: View {
         .padding(.bottom, 4)
     }
 
+    private var scrollingTabs: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) { tabs }
+                // A project picked from the "+" list may have its tab out of sight.
+                .onChange(of: model.list.selectedID) { _, id in
+                    if let id { proxy.scrollTo(id) }
+                }
+                .onAppear {
+                    if let id = model.list.selectedID { proxy.scrollTo(id) }
+                }
+        }
+    }
+
     private var tabs: some View {
         HStack(spacing: 2) {
             ForEach(model.projects) { project in
@@ -146,9 +205,21 @@ struct ProjectsView: View {
                     isSelected: project.id == model.list.selectedID,
                     runningCount: model.runningTerminalCount(in: project.id),
                     onSelect: { model.select(project.id) },
+                    onDrag: { drag(project.id, to: $0) },
                     onRemove: { removeTarget = project }
                 )
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midX } action: {
+                    tabCenters[project.id] = $0
+                }
             }
+        }
+    }
+
+    /// The dragged tab goes after every other tab whose middle the pointer has passed.
+    private func drag(_ id: UUID, to x: CGFloat) {
+        let index = model.projects.filter { $0.id != id && (tabCenters[$0.id] ?? 0) < x }.count
+        withAnimation(.easeOut(duration: 0.15)) {
+            model.reorder(id, to: index)
         }
     }
 
@@ -179,11 +250,24 @@ struct ProjectsView: View {
         return GeometryReader { proxy in
             // Always leave some of the file visible above the panel. The Claude
             // window cannot be made lower than 400 points.
-            let maximum = max(100, proxy.size.height - (isDocked ? 400 : 120))
+            let inBoards = model.sidebarMode == .boards
+            let height = inBoards ? $boardTerminalHeight : $terminalHeight
+            let maximum = max(100, proxy.size.height - (inBoards || isDocked ? 400 : 120))
 
             VStack(spacing: 0) {
                 Group {
-                    if isDocked {
+                    if model.sidebarMode == .boards {
+                        if let board = model.workBoards?.selected {
+                            WorkBoardView(model: model, board: board)
+                        } else if model.workBoards != nil {
+                            ProjectsEmptyState(
+                                icon: "checklist",
+                                title: "Chưa có bảng",
+                                message: "Tạo bảng để bắt đầu.",
+                                actionTitle: "Tạo bảng"
+                            ) { model.updateBoards { $0.add("Công việc") } }
+                        }
+                    } else if isDocked {
                         ClaudeDockPanel(app: dockedApp ?? .claude) { model.docksChat = false }
                     } else if let selection = model.git.selection {
                         GitDiffView(model: model, selection: selection)
@@ -195,16 +279,16 @@ struct ProjectsView: View {
 
                 if let table = model.scriptTable {
                     if model.isScriptPanelVisible {
-                        ResizeHandle(kind: .height, size: $terminalHeight, range: 100...maximum)
+                        ResizeHandle(kind: .height, size: height, range: 100...maximum)
                         ScriptPanel(model: model, project: project, table: table)
-                            .frame(height: min(terminalHeight, maximum))
+                            .frame(height: min(height.wrappedValue, maximum))
                     } else {
                         hiddenScriptBar
                     }
                 } else if isVisible {
-                    ResizeHandle(kind: .height, size: $terminalHeight, range: 100...maximum)
+                    ResizeHandle(kind: .height, size: height, range: 100...maximum)
                     TerminalPanel(model: model, project: project)
-                        .frame(height: min(terminalHeight, maximum))
+                        .frame(height: min(height.wrappedValue, maximum))
                 } else {
                     hiddenTerminalBar(project)
                 }
@@ -351,7 +435,7 @@ struct ProjectsView: View {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.message = "Chọn thư mục dự án hoặc file .code-workspace"
-        panel.prompt = "Thêm dự án"
+        panel.prompt = "Mở dự án"
         if panel.runModal() == .OK, let url = panel.url {
             model.add(url)
         }
@@ -361,7 +445,7 @@ struct ProjectsView: View {
         #if DEBUG
         if let view = ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_SIDEBAR"] {
             model.sidebarMode = view == "git" ? .sourceControl
-                : view == "claude" ? .claude : view == "codex" ? .codex : view == "database" ? .database : .explorer
+                : view == "claude" ? .claude : view == "codex" ? .codex : ProjectSidebarMode(rawValue: view) ?? .explorer
         }
         if ProcessInfo.processInfo.environment["MACPULSE_DATABASE_SHEET"] != nil {
             model.selectedProject.map(model.newDatabaseConnection)

@@ -37,6 +37,8 @@ public struct DevProject: Codable, Identifiable, Hashable, Sendable {
 public struct DevProjectList: Codable, Equatable, Sendable {
     public var projects: [DevProject]
     public var selectedID: UUID?
+    /// Projects whose tab was closed, newest first, kept so they can be reopened.
+    public var closed: [DevProject]?
     /// Chats pinned or unpinned here, where that differs from the Claude app.
     public var chatPins: [String: Bool]?
     /// The chat last open in each project, keyed by the project's id.
@@ -47,14 +49,21 @@ public struct DevProjectList: Codable, Equatable, Sendable {
         self.selectedID = selectedID
     }
 
-    /// Adds the folder, or selects the existing entry if it is already listed.
+    public var closedProjects: [DevProject] { closed ?? [] }
+
+    /// Every project that was ever opened and not forgotten: the tabs first.
+    public var known: [DevProject] { projects + closedProjects }
+
+    /// Adds the folder, or selects the existing tab if it is already open. A closed
+    /// project comes back as the entry it was.
     public mutating func add(_ url: URL) {
         let path = url.standardizedFileURL.path
         if let existing = projects.first(where: { $0.path == path }) {
             selectedID = existing.id
             return
         }
-        let project = DevProject(path: path)
+        let project = closedProjects.first { $0.path == path } ?? DevProject(path: path)
+        dropClosed { $0.path == path }
         projects.append(project)
         selectedID = project.id
     }
@@ -96,19 +105,38 @@ public struct DevProjectList: Codable, Equatable, Sendable {
         chatPins = pins.isEmpty ? nil : pins
     }
 
-    /// Removes the entry only. Selection moves to the neighbouring tab.
+    /// Moves a tab to a position in the row.
+    public mutating func reorder(_ id: UUID, to index: Int) {
+        guard let current = projects.firstIndex(where: { $0.id == id }) else { return }
+        let project = projects.remove(at: current)
+        projects.insert(project, at: min(max(index, 0), projects.count))
+    }
+
+    /// Closes the tab but remembers the project. Selection moves to the neighbour.
     public mutating func remove(_ id: UUID) {
         guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
-        projects.remove(at: index)
-        for app in ChatApp.allCases { activeChats?[Self.chatKey(app, id)] = nil }
+        let project = projects.remove(at: index)
+        closed = [project] + closedProjects.filter { $0.path != project.path }
         if selectedID == id {
             selectedID = projects.isEmpty ? nil : projects[min(index, projects.count - 1)].id
         }
     }
+
+    /// Drops a closed project for good. An open tab is left alone.
+    public mutating func forget(_ id: UUID) {
+        guard closedProjects.contains(where: { $0.id == id }) else { return }
+        dropClosed { $0.id == id }
+        for app in ChatApp.allCases { activeChats?[Self.chatKey(app, id)] = nil }
+    }
+
+    private mutating func dropClosed(where matches: (DevProject) -> Bool) {
+        let rest = closedProjects.filter { !matches($0) }
+        closed = rest.isEmpty ? nil : rest
+    }
 }
 
 /// Persists the list as JSON. It lives in Application Support rather than Caches
-/// because macOS may purge Caches, and the list must only shrink when the user removes a tab.
+/// because macOS may purge Caches, and the list must only shrink when the user forgets a project.
 public struct DevProjectStore: Sendable {
     public let fileURL: URL
 
