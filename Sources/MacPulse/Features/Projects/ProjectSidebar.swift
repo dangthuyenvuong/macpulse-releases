@@ -3,7 +3,16 @@ import MacPulseCore
 import SwiftUI
 
 enum ProjectSidebarMode: String {
-    case explorer, claude, sourceControl, database, boards
+    case explorer, claude, codex, sourceControl, database, boards
+
+    /// The chat app this view lists.
+    var chatApp: ChatApp? {
+        switch self {
+        case .claude: .claude
+        case .codex: .codex
+        default: nil
+        }
+    }
 }
 
 /// The explorer on the left of a project: view tabs with actions, then the file tree.
@@ -11,7 +20,7 @@ struct ProjectSidebar: View {
     let model: ProjectsViewModel
     let project: DevProject
     let onRemoveProject: () -> Void
-    @State private var claudeReload = 0
+    @State private var chatReload = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,8 +28,11 @@ struct ProjectSidebar: View {
 
             if model.sidebarMode == .boards {
                 WorkBoardSidebar(model: model).id(project.id)
-            } else if model.showsClaude {
-                ClaudeSidebar(model: model, project: project, reload: claudeReload)
+            } else if let app = model.chatApp {
+                chatActions(app)
+                // Each app keeps its own list, search and marks.
+                ChatSidebar(model: model, project: project, app: app, reload: chatReload)
+                    .id(app)
             } else if model.sidebarMode == .database {
                 DatabaseSidebar(model: model, project: project)
             } else if model.sidebarMode == .sourceControl, model.directoryErrors[project.path] == nil {
@@ -60,13 +72,13 @@ struct ProjectSidebar: View {
 
     private var viewTabs: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 modes
                 Spacer(minLength: 0)
                 actions
             }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 2) { modes }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) { modes }
                 HStack(spacing: 2) { actions }
             }
         }
@@ -81,23 +93,14 @@ struct ProjectSidebar: View {
             .overlay(alignment: .topTrailing) { changeBadge }
         viewTab("Database", icon: "cylinder.split.1x2", mode: .database)
         viewTab("Công việc", icon: "checklist", mode: .boards)
-        viewTab("Chat AI", icon: "sparkles", mode: .claude)
+        viewTab("Claude Code", icon: "sparkles", app: .claude, mode: .claude)
+        viewTab("ChatGPT", icon: "bubble.left.and.bubble.right", app: .codex, mode: .codex)
     }
 
+    /// The chat views have their own row below, and the boards need none.
     @ViewBuilder
     private var actions: some View {
-        if model.showsClaude {
-            headerButton(
-                model.docksClaude ? "Tách cửa sổ Claude" : "Gắn cửa sổ Claude vào bên phải",
-                icon: model.docksClaude ? "rectangle.on.rectangle" : "rectangle.righthalf.inset.filled"
-            ) {
-                model.docksClaude.toggle()
-                if model.docksClaude { DispatchQueue.main.async { ClaudeDock.shared.show() } }
-            }
-            headerButton("Chat mới", icon: "plus.bubble") { model.newClaudeChat(in: project) }
-                .disabled(project.claudeProject == nil)
-            headerButton("Làm mới", icon: "arrow.clockwise") { claudeReload += 1 }
-        } else if model.sidebarMode == .database {
+        if model.sidebarMode == .database {
             headerButton("Kết nối mới", icon: "plus") {
                 model.newDatabaseConnection(in: project)
             }
@@ -109,6 +112,29 @@ struct ProjectSidebar: View {
             headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
             headerButton("Thu gọn tất cả", icon: "square.on.square") { model.collapseAll() }
         }
+    }
+
+    /// Which app's chats are listed, and what can be done with them.
+    private func chatActions(_ app: ChatApp) -> some View {
+        HStack(spacing: 4) {
+            Text(app.title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            headerButton(
+                model.docksChat ? "Tách cửa sổ \(app.appName)" : "Gắn cửa sổ \(app.appName) vào bên phải",
+                icon: model.docksChat ? "rectangle.on.rectangle" : "rectangle.righthalf.inset.filled"
+            ) {
+                model.docksChat.toggle()
+                if model.docksChat { DispatchQueue.main.async { ClaudeDock.shared.show() } }
+            }
+            headerButton("Chat mới", icon: "plus.bubble") { model.newChat(app, in: project) }
+                .disabled(project.chatProject(for: app) == nil)
+            headerButton("Làm mới", icon: "arrow.clockwise") { chatReload += 1 }
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 4)
     }
 
     /// How many files have changed, as on VS Code's Source Control icon.
@@ -129,16 +155,27 @@ struct ProjectSidebar: View {
     }
 
     private func viewTab(
-        _ title: String, icon: String, shortcut: String? = nil, mode: ProjectSidebarMode
+        _ title: String, icon: String, shortcut: String? = nil, app: ChatApp? = nil, mode: ProjectSidebarMode
     ) -> some View {
         let isSelected = model.sidebarMode == mode
         return Button {
             model.sidebarMode = mode
         } label: {
-            Image(systemName: icon)
-                .font(.system(size: 15))
-                .foregroundStyle(isSelected ? Color.white : Theme.secondaryText)
-                .frame(width: 26, height: 28)
+            // A chat app is told apart by its own icon, where it is installed.
+            Group {
+                if let image = app.flatMap(Self.appIcon) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .frame(width: 20, height: 20)
+                        .saturation(isSelected ? 1 : 0)
+                        .opacity(isSelected ? 1 : 0.7)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 15))
+                        .foregroundStyle(isSelected ? Color.white : Theme.secondaryText)
+                }
+            }
+                .frame(width: 30, height: 30)
                 .background(
                     isSelected ? Theme.cardBackgroundStrong : .clear,
                     in: RoundedRectangle(cornerRadius: 7)
@@ -149,6 +186,16 @@ struct ProjectSidebar: View {
         .tooltip(title, shortcut: shortcut)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private static var appIcons: [ChatApp: NSImage] = [:]
+
+    private static func appIcon(_ app: ChatApp) -> NSImage? {
+        if let image = appIcons[app] { return image }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) else { return nil }
+        let image = NSWorkspace.shared.icon(forFile: url.path)
+        appIcons[app] = image
+        return image
     }
 
     private func headerButton(

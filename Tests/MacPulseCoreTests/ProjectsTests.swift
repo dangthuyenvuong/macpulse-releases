@@ -70,7 +70,7 @@ struct DevProjectListTests {
             list.add(URL(fileURLWithPath: path))
         }
         let a = list.projects[0].id
-        list.setClaudeProject("/tmp/claude", for: a)
+        list.setChatProject("/tmp/claude", app: .claude, for: a)
         list.activeChats = [a.uuidString: "chat"]
 
         list.remove(a)
