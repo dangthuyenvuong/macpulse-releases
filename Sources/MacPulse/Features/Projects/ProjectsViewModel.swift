@@ -57,6 +57,12 @@ final class ProjectsViewModel {
         didSet { UserDefaults.standard.set(isSidebarVisible, forKey: "projects.sidebarVisible") }
     }
     var isShowingShortcuts = false
+    /// The ⌘P list, while it is open.
+    private(set) var quickOpen: QuickOpenModel?
+    /// Where the keyboard was before ⌘P.
+    @ObservationIgnored private weak var responderBeforeQuickOpen: NSResponder?
+    /// Files shown in each project since launch, the latest first.
+    @ObservationIgnored private var recentFiles: [UUID: [String]] = [:]
     /// Which view the left column shows.
     var sidebarMode = ProjectsViewModel.savedSidebarMode() {
         didSet {
@@ -414,6 +420,7 @@ final class ProjectsViewModel {
 
     func select(_ id: UUID) {
         guard list.selectedID != id else { return }
+        closeQuickOpen(restoringFocus: false)
         edit = nil
         gitStatuses = [:]
         runConfigurations = [:]
@@ -932,6 +939,69 @@ final class ProjectsViewModel {
         }
     }
 
+    // MARK: - Quick open
+
+    func toggleQuickOpen(in window: NSWindow?) {
+        guard quickOpen == nil else { return closeQuickOpen() }
+        guard let project = selectedProject else { return }
+        responderBeforeQuickOpen = window?.firstResponder
+        let folders = folders(of: project)
+        let paths = ([selectedFile].compactMap { $0 } + (recentFiles[project.id] ?? []) + tabs.paths)
+        var seen: Set<String> = []
+        let recent = paths
+            .filter { seen.insert($0).inserted && FileManager.default.fileExists(atPath: $0) }
+            .map { QuickOpenFile(path: $0, relativePath: displayPath($0, in: project)) }
+        // As in VS Code, the file before the current one comes first.
+        let ordered = recent.first?.path == selectedFile && recent.count > 1
+            ? Array(recent.dropFirst()) + [recent[0]]
+            : recent
+        quickOpen = QuickOpenModel(roots: folders, recent: ordered)
+    }
+
+    func closeQuickOpen(restoringFocus: Bool = true) {
+        guard let quickOpen else { return }
+        quickOpen.cancel()
+        self.quickOpen = nil
+        let previous = responderBeforeQuickOpen as? NSView
+        if restoringFocus, let window = explorerView?.window ?? previous?.window {
+            window.makeFirstResponder(previous?.window === window ? previous : nil)
+        }
+    }
+
+    func openFromQuickOpen(_ file: QuickOpenFile) {
+        closeQuickOpen(restoringFocus: false)
+        // The docked Claude window takes the editor's place.
+        if showsClaude { showsClaude = false }
+        openFile(file.path)
+        focusEditorWhenShown(file.path)
+    }
+
+    /// The editor appears once the file is read.
+    private func focusEditorWhenShown(_ path: String) {
+        let window = NSApp.keyWindow
+        window?.makeFirstResponder(nil)
+        Task {
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(50))
+                // Stop if the user has already moved on.
+                guard selectedFile == path, quickOpen == nil,
+                      window?.firstResponder === window else { return }
+                if documents[path] != nil, let editor = window?.contentView?
+                    .firstSubview(identifiedBy: ProjectFocusRegion.editorIdentifier) {
+                    window?.makeFirstResponder(editor)
+                    return
+                }
+            }
+        }
+    }
+
+    private func rememberRecent(_ path: String) {
+        guard let id = list.selectedID else { return }
+        var paths = recentFiles[id] ?? []
+        paths.removeAll { $0 == path }
+        recentFiles[id] = Array(([path] + paths).prefix(20))
+    }
+
     // MARK: - Editor tabs
 
     /// Shows a file in the editor, from outside the file tree.
@@ -1286,6 +1356,7 @@ final class ProjectsViewModel {
     }
 
     private func loadActiveDocument() {
+        if let selectedFile { rememberRecent(selectedFile) }
         // A preview reads its own file.
         guard let path = selectedFile, !FilePreview.isPreviewable(fileName: path) else { return }
         Task {
@@ -1306,5 +1377,15 @@ final class ProjectsViewModel {
         }
         #endif
         return DevProjectStore()
+    }
+}
+
+private extension NSView {
+    func firstSubview(identifiedBy identifier: NSUserInterfaceItemIdentifier) -> NSView? {
+        if self.identifier == identifier { return self }
+        for view in subviews {
+            if let found = view.firstSubview(identifiedBy: identifier) { return found }
+        }
+        return nil
     }
 }

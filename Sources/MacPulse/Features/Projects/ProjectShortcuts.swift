@@ -91,6 +91,12 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
             let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
             let region = ProjectFocusRegion.of(window?.firstResponder, explorer: model.explorerView)
 
+            if let quickOpen = model.quickOpen { return handleQuickOpen(event, quickOpen, flags: flags, key: key) }
+            if flags == .command, key == "p" {
+                model.toggleQuickOpen(in: window)
+                return true
+            }
+
             // Key code 50 is the backquote key.
             if event.keyCode == 50, flags == .control { return toggleTerminal(region) }
             if event.keyCode == 50, flags == [.control, .shift] {
@@ -150,6 +156,31 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
             }
         }
 
+        /// While the list is open, other keys are typed into its field.
+        private func handleQuickOpen(
+            _ event: NSEvent,
+            _ quickOpen: QuickOpenModel,
+            flags: NSEvent.ModifierFlags,
+            key: String
+        ) -> Bool {
+            if flags == .command, key == "p" || key == "w" {
+                // ⌘P again moves down the list, as in VS Code.
+                if key == "p" { quickOpen.move(by: 1) } else { model.closeQuickOpen() }
+                return true
+            }
+            // An input method still composing a character keeps these keys.
+            if (window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+            switch event.keyCode {
+            case 126: quickOpen.move(by: -1)
+            case 125: quickOpen.move(by: 1)
+            case 53: model.closeQuickOpen()
+            case 36, 76:
+                if let file = quickOpen.selectedFile { model.openFromQuickOpen(file) }
+            default: return false
+            }
+            return true
+        }
+
         private func toggleTerminal(_ region: ProjectFocusRegion?) -> Bool {
             guard let project = model.selectedProject else { return false }
             model.toggleTerminal(for: project)
@@ -207,6 +238,7 @@ struct ShortcutsSheet: View {
 
     private static let groups: [(title: String, rows: [(keys: String, action: String)])] = [
         ("Chung", [
+            ("⌘P", "Mở file nhanh (↑ ↓ chọn, ↩ mở, Esc đóng)"),
             ("⌘B", "Ẩn/hiện cây thư mục"),
             ("⌘J hoặc ⌃`", "Ẩn/hiện terminal"),
             ("⌃⇧`", "Terminal mới"),

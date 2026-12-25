@@ -54,7 +54,14 @@ struct ProjectsView: View {
             }
         }
         .background(Theme.windowBackground)
+        .overlay {
+            if let quickOpen = model.quickOpen {
+                QuickOpenPanel(model: model, quickOpen: quickOpen)
+            }
+        }
         .background(ProjectShortcutMonitor(model: model))
+        // The list does not survive leaving the screen.
+        .onDisappear { model.closeQuickOpen(restoringFocus: false) }
         .sheet(isPresented: Binding(
             get: { model.isShowingShortcuts },
             set: { model.isShowingShortcuts = $0 }
@@ -328,6 +335,10 @@ struct ProjectsView: View {
         }
         if let path = ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_SELECT"] {
             model.reveal(relativePath: path)
+        }
+        if let query = ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_QUICK_OPEN"] {
+            model.toggleQuickOpen(in: nil)
+            model.quickOpen?.query = query
         }
         if ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_RUN_ALL"] != nil,
            let project = model.selectedProject {
