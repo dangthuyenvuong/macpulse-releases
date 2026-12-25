@@ -18,14 +18,15 @@ final class SourceControlModel {
     private(set) var folders: [String] = []
     /// False until the first read of this project ends.
     private(set) var isLoaded = false
-    var selectedRoot: String?
+    /// Repositories folded away, when there are several.
+    var collapsed: Set<String> = []
     /// What is running in each repository; one command at a time.
     private(set) var busy: [String: String] = [:]
     private(set) var errors: [String: String] = [:]
     /// Unfinished commit messages, keyed by repository root.
     var messages: [String: String] = [:]
     var amends: Set<String> = []
-    var showsHistory = false
+    var shownHistories: Set<String> = []
     private(set) var selection: GitDiffSelection?
     private(set) var diff: GitDiff?
     private(set) var diffError: String?
@@ -36,10 +37,6 @@ final class SourceControlModel {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var isStale = false
     @ObservationIgnored private var diffTask: Task<Void, Never>?
-
-    var repository: GitSnapshot? {
-        repositories.first { $0.root == selectedRoot } ?? repositories.first
-    }
 
     var changeCount: Int {
         repositories.reduce(0) { $0 + $1.state.changeCount }

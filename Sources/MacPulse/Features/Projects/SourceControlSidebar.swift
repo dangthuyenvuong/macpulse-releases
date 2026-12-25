@@ -2,28 +2,23 @@ import AppKit
 import MacPulseCore
 import SwiftUI
 
-/// The left column's Source Control view: commit box, changed files and history.
+/// The left column's Source Control view: commit box, changed files and history,
+/// one section per repository.
 struct SourceControlSidebar: View {
     let model: ProjectsViewModel
     let project: DevProject
-    @FocusState private var isEditingMessage: Bool
+    @FocusState private var editingRoot: String?
 
     private var git: SourceControlModel { model.git }
 
     var body: some View {
-        if let repository = git.repository {
-            VStack(spacing: 0) {
-                if git.repositories.count > 1 { repositoryPicker(repository) }
-                header(repository)
-                status(repository.root)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        commitArea(repository)
-                        changes(repository)
-                        history(repository)
-                    }
-                    .padding(.bottom, 24)
+        if !git.repositories.isEmpty {
+            ScrollView {
+                // The header of the repository being scrolled through stays on top.
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                    ForEach(git.repositories, id: \.root) { section(for: $0) }
                 }
+                .padding(.bottom, 24)
             }
         } else if !git.isLoaded {
             ProgressView()
@@ -43,55 +38,99 @@ struct SourceControlSidebar: View {
         }
     }
 
-    // MARK: - Header
+    // MARK: - Repositories
 
-    private func repositoryPicker(_ repository: GitSnapshot) -> some View {
-        Picker("Repository", selection: Binding(
-            get: { repository.root },
-            set: { git.selectedRoot = $0 }
-        )) {
-            ForEach(git.repositories, id: \.root) { item in
-                let count = item.state.changeCount
-                Text(name(of: item) + (count > 0 ? " (\(count))" : "")).tag(item.root)
+    private var isMultiple: Bool { git.repositories.count > 1 }
+
+    private func section(for repository: GitSnapshot) -> some View {
+        let root = repository.root
+        let isOpen = !isMultiple || !git.collapsed.contains(root)
+
+        return Section {
+            VStack(alignment: .leading, spacing: 0) {
+                status(root)
+                if isOpen {
+                    commitArea(repository)
+                    changes(repository)
+                    history(repository)
+                }
             }
+            .padding(.bottom, isMultiple && isOpen ? 8 : 0)
+        } header: {
+            header(repository, isOpen: isOpen)
         }
-        .labelsHidden()
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
     }
 
     private func name(of repository: GitSnapshot) -> String {
         URL(fileURLWithPath: repository.root).lastPathComponent
     }
 
-    private func header(_ repository: GitSnapshot) -> some View {
+    private func header(_ repository: GitSnapshot, isOpen: Bool) -> some View {
+        // A narrow column keeps the names whole and leaves the buttons to the menu.
+        ViewThatFits(in: .horizontal) {
+            headerRow(repository, isOpen: isOpen, showsRemoteButtons: true)
+            headerRow(repository, isOpen: isOpen, showsRemoteButtons: false)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        // Rows scroll under a pinned header.
+        .background(Theme.windowBackground)
+        .overlay(alignment: .top) {
+            if isMultiple { Rectangle().fill(Theme.divider).frame(height: 1) }
+        }
+    }
+
+    private func headerRow(
+        _ repository: GitSnapshot, isOpen: Bool, showsRemoteButtons: Bool
+    ) -> some View {
         let root = repository.root
         let isBusy = git.isBusy(root)
 
-        return HStack(spacing: 4) {
+        return HStack(spacing: 2) {
+            if isMultiple {
+                Button {
+                    if isOpen { git.collapsed.insert(root) } else { git.collapsed.remove(root) }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .frame(width: 10)
+                        Text(name(of: repository))
+                            .font(.system(size: 12, weight: .bold))
+                            .lineLimit(1)
+                        if !isOpen, repository.state.changeCount > 0 {
+                            count(repository.state.changeCount)
+                        }
+                    }
+                    .frame(height: 26)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .tooltip(root)
+                .accessibilityLabel("\(isOpen ? "Thu gọn" : "Mở") \(name(of: repository))")
+                .padding(.trailing, 4)
+            }
             branchMenu(repository)
-            Spacer(minLength: 4)
-            Group {
+            Spacer(minLength: 2)
+            if showsRemoteButtons {
                 IconButton(title: "Fetch", icon: "arrow.clockwise", weight: .regular, side: 22) {
                     git.fetch(root)
                 }
+                .disabled(isBusy)
                 IconButton(
                     title: repository.state.behind > 0 ? "Pull \(repository.state.behind) commit" : "Pull",
                     icon: "arrow.down", weight: .regular, side: 22
                 ) { git.pull(root) }
-                    .disabled(repository.state.upstream == nil)
+                    .disabled(isBusy || repository.state.upstream == nil)
                 IconButton(
                     title: repository.state.ahead > 0 ? "Push \(repository.state.ahead) commit" : "Push",
                     icon: "arrow.up", weight: .regular, side: 22
                 ) { git.push(repository) }
-                    .disabled(repository.state.head == nil)
+                    .disabled(isBusy || repository.state.head == nil)
             }
-            .disabled(isBusy)
             moreMenu(repository)
                 .disabled(isBusy)
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
     }
 
     private func branchMenu(_ repository: GitSnapshot) -> some View {
@@ -147,6 +186,12 @@ struct SourceControlSidebar: View {
         let state = repository.state
 
         return Menu {
+            Button("Fetch") { git.fetch(root) }
+            Button("Pull") { git.pull(root) }
+                .disabled(state.upstream == nil)
+            Button("Push") { git.push(repository) }
+                .disabled(state.head == nil)
+            Divider()
             Button("Pull (rebase)") { git.pull(root, rebase: true) }
                 .disabled(state.upstream == nil)
             Button("Đồng bộ (pull rồi push)") { git.sync(root) }
@@ -248,7 +293,8 @@ struct SourceControlSidebar: View {
             }
 
             TextField(
-                "Nội dung commit (⌘↩ để commit)",
+                state.branch.map { "Nội dung commit (⌘↩ để commit vào \($0))" }
+                    ?? "Nội dung commit (⌘↩ để commit)",
                 text: Binding(get: { git.messages[root] ?? "" }, set: { git.messages[root] = $0 }),
                 axis: .vertical
             )
@@ -258,8 +304,8 @@ struct SourceControlSidebar: View {
             .padding(7)
             .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6)
-                .stroke(isEditingMessage ? Theme.selection : Theme.cardBorder))
-            .focused($isEditingMessage)
+                .stroke(editingRoot == root ? Theme.selection : Theme.cardBorder))
+            .focused($editingRoot, equals: root)
             .onKeyPress(keys: [.return]) { press in
                 guard press.modifiers.contains(.command) else { return .ignored }
                 git.commit(repository)
@@ -336,23 +382,23 @@ struct SourceControlSidebar: View {
         let state = repository.state
 
         if !state.conflicts.isEmpty {
-            section("Xung đột", count: state.conflicts.count) {
-                rowButton("Đánh dấu tất cả đã sửa", icon: "plus") { git.stage(state.conflicts, in: root) }
+            group("Xung đột", count: state.conflicts.count) {
+                rowButton("Đánh dấu tất cả đã sửa", icon: "plus", in: root) { git.stage(state.conflicts, in: root) }
             }
             ForEach(state.conflicts) { row($0, in: repository) }
         }
         if !state.staged.isEmpty {
-            section("Đã stage", count: state.staged.count) {
-                rowButton("Bỏ stage tất cả", icon: "minus") { git.unstage(state.staged, in: repository) }
+            group("Đã stage", count: state.staged.count) {
+                rowButton("Bỏ stage tất cả", icon: "minus", in: root) { git.unstage(state.staged, in: repository) }
             }
             ForEach(state.staged) { row($0, in: repository) }
         }
-        section("Thay đổi", count: state.unstaged.count) {
+        group("Thay đổi", count: state.unstaged.count) {
             if !state.unstaged.isEmpty {
-                rowButton("Bỏ tất cả thay đổi", icon: "arrow.uturn.backward") {
+                rowButton("Bỏ tất cả thay đổi", icon: "arrow.uturn.backward", in: root) {
                     git.discard(state.unstaged, in: root)
                 }
-                rowButton("Stage tất cả", icon: "plus") { git.stage(state.unstaged, in: root) }
+                rowButton("Stage tất cả", icon: "plus", in: root) { git.stage(state.unstaged, in: root) }
             }
         }
         ForEach(state.unstaged) { row($0, in: repository) }
@@ -363,14 +409,18 @@ struct SourceControlSidebar: View {
         }
     }
 
-    private func section(_ title: String, count: Int, @ViewBuilder actions: () -> some View) -> some View {
+    private func count(_ value: Int) -> some View {
+        Text("\(value)")
+            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+            .padding(.horizontal, 5)
+            .background(Theme.cardBackgroundStrong, in: Capsule())
+    }
+
+    private func group(_ title: String, count value: Int, @ViewBuilder actions: () -> some View) -> some View {
         HStack(spacing: 2) {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
-            Text("\(count)")
-                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                .padding(.horizontal, 5)
-                .background(Theme.cardBackgroundStrong, in: Capsule())
+            count(value)
                 .padding(.leading, 4)
             Spacer()
             actions()
@@ -380,9 +430,11 @@ struct SourceControlSidebar: View {
         .frame(height: 26)
     }
 
-    private func rowButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+    private func rowButton(
+        _ title: String, icon: String, in root: String, action: @escaping () -> Void
+    ) -> some View {
         IconButton(title: title, icon: icon, iconSize: 10.5, side: 20, action: action)
-            .disabled(git.repository.map { git.isBusy($0.root) } ?? false)
+            .disabled(git.isBusy(root))
     }
 
     private func note(_ text: String) -> some View {
@@ -411,11 +463,17 @@ struct SourceControlSidebar: View {
 
     @ViewBuilder
     private func history(_ repository: GitSnapshot) -> some View {
+        let isShown = git.shownHistories.contains(repository.root)
+
         Button {
-            git.showsHistory.toggle()
+            if isShown {
+                git.shownHistories.remove(repository.root)
+            } else {
+                git.shownHistories.insert(repository.root)
+            }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: git.showsHistory ? "chevron.down" : "chevron.right")
+                Image(systemName: isShown ? "chevron.down" : "chevron.right")
                     .font(.system(size: 9, weight: .semibold))
                     .frame(width: 10)
                 Text("Lịch sử")
@@ -430,7 +488,7 @@ struct SourceControlSidebar: View {
         .buttonStyle(.plain)
         .padding(.top, 6)
 
-        if git.showsHistory {
+        if isShown {
             ForEach(repository.history) { commit in
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {

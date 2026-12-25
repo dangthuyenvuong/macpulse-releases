@@ -316,7 +316,7 @@ struct ProjectsView: View {
             // After the repository has been read.
             Task {
                 try? await Task.sleep(for: .seconds(2))
-                guard let repository = model.git.repository,
+                guard let repository = model.git.repositories.first,
                       let change = (repository.state.staged + repository.state.unstaged)
                           .first(where: { $0.path == path })
                 else { return }
