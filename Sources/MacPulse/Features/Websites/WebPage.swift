@@ -3,23 +3,19 @@ import MacPulseCore
 import Observation
 import WebKit
 
-/// One web view and what its toolbar shows.
+/// One web view and what the app needs to know about it.
 @MainActor
 @Observable
 final class WebPage: NSObject {
-    private(set) var title = ""
     private(set) var address: URL
-    private(set) var canGoBack = false
-    private(set) var canGoForward = false
-    private(set) var isLoading = false
     private(set) var failure: String?
 
     /// Sends Google sign-in to the browser; only for sites that support it.
     @ObservationIgnored var usesBrowserSignIn = false
     @ObservationIgnored private var signIn: BrowserSignInSession?
-    @ObservationIgnored let view: WKWebView
+    @ObservationIgnored let view: BrowserWebView
     @ObservationIgnored private let home: URL
-    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var observation: NSKeyValueObservation?
     @ObservationIgnored private var popups: [WebPopup] = []
 
     init(url: URL, restoring last: URL? = nil) {
@@ -28,45 +24,30 @@ final class WebPage: NSObject {
         let configuration = WKWebViewConfiguration()
         // Many sites turn away a web view that does not say which browser it is.
         configuration.applicationNameForUserAgent = "Version/18.0 Safari/605.1.15"
-        view = WKWebView(frame: .zero, configuration: configuration)
+        view = BrowserWebView(frame: .zero, configuration: configuration)
         super.init()
+        view.onReload = { [weak self] fromOrigin in self?.reload(fromOrigin: fromOrigin) }
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = true
-        observations = [
-            observe(\.title) { $0.title = $1.title ?? "" },
-            observe(\.url) { $0.address = $1.url ?? $0.address },
-            observe(\.canGoBack) { $0.canGoBack = $1.canGoBack },
-            observe(\.canGoForward) { $0.canGoForward = $1.canGoForward },
-            observe(\.isLoading) { $0.isLoading = $1.isLoading },
-        ]
+        observation = view.observe(\.url) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.address = self.view.url ?? self.address
+            }
+        }
         view.load(URLRequest(url: address))
     }
 
-    private func observe<Value>(
-        _ keyPath: KeyPath<WKWebView, Value>,
-        _ update: @escaping @MainActor (WebPage, WKWebView) -> Void
-    ) -> NSKeyValueObservation {
-        view.observe(keyPath) { [weak self] _, _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                update(self, self.view)
-            }
-        }
-    }
-
-    func reload() {
+    func reload(fromOrigin: Bool = false) {
         failure = nil
         if view.url == nil {
             view.load(URLRequest(url: address))
+        } else if fromOrigin {
+            view.reloadFromOrigin()
         } else {
             view.reload()
         }
-    }
-
-    func goHome() {
-        failure = nil
-        view.load(URLRequest(url: home))
     }
 
     /// Sends the site's Google sign-in to the default browser. The answer is
@@ -208,12 +189,12 @@ extension WebPage: WKNavigationDelegate, WKUIDelegate {
 
 @MainActor
 private final class WebPopup {
-    let view: WKWebView
+    let view: BrowserWebView
     let window: NSWindow
     private var observation: NSKeyValueObservation?
 
     init(configuration: WKWebViewConfiguration) {
-        view = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 720), configuration: configuration)
+        view = BrowserWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 720), configuration: configuration)
         window = NSWindow(
             contentRect: view.frame,
             styleMask: [.titled, .closable, .resizable],
@@ -222,10 +203,35 @@ private final class WebPopup {
         )
         window.isReleasedWhenClosed = false
         window.contentView = view
+        view.onReload = { [weak view] fromOrigin in
+            _ = fromOrigin ? view?.reloadFromOrigin() : view?.reload()
+        }
         window.center()
         // The title shows where a password would be typed.
         observation = view.observe(\.url) { [weak window] view, _ in
             MainActor.assumeIsolated { window?.title = view.url?.host ?? "" }
         }
+    }
+}
+
+/// A web view with a browser's reload keys: ⌘R, F5, and ⇧⌘R past the cache.
+/// Handled here, so they work wherever the focus is in the window.
+final class BrowserWebView: WKWebView {
+    var onReload: ((_ fromOrigin: Bool) -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let isR = event.charactersIgnoringModifiers?.lowercased() == "r"
+        let isF5 = event.specialKey == .f5 && modifiers.isEmpty
+        guard isF5 || (isR && (modifiers == .command || modifiers == [.command, .shift])) else {
+            return super.performKeyEquivalent(with: event)
+        }
+        onReload?(modifiers.contains(.shift))
+        return true
+    }
+
+    /// F5 has no modifier, so it arrives as an ordinary key.
+    override func keyDown(with event: NSEvent) {
+        if !performKeyEquivalent(with: event) { super.keyDown(with: event) }
     }
 }
