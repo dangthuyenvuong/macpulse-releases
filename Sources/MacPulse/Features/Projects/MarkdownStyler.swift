@@ -8,6 +8,8 @@ enum MarkdownStyler {
     private static let mono = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
     private static let ink = NSColor.white.withAlphaComponent(0.86)
     private static let faint = NSColor.white.withAlphaComponent(0.35)
+    /// Where the words of a list line start, after its indentation.
+    private static let markerColumn: CGFloat = 24
 
     static func apply(to textView: MarkdownTextView) {
         guard let storage = textView.textStorage,
@@ -44,25 +46,40 @@ enum MarkdownStyler {
                 } else {
                     storage.addAttribute(.foregroundColor, value: faint, range: line.marker)
                 }
-            case .bullet, .todo:
-                let prefix = NSRange(location: line.range.location, length: line.contentStart - line.range.location)
-                let width = (storage.string as NSString).substring(with: prefix).size(withAttributes: [.font: body]).width
-                // A little air between the bullet or box and the text.
-                storage.addAttribute(.paragraphStyle, value: paragraph(hanging: width + 4), range: whole)
-                storage.addAttribute(.kern, value: 4, range: NSRange(location: line.contentStart - 1, length: 1))
-                storage.addAttribute(.foregroundColor, value: NSColor.clear, range: line.marker)
+            case .bullet, .todo, .numbered:
+                let indent = NSRange(location: line.range.location, length: line.marker.location - line.range.location)
+                var width = (storage.string as NSString).substring(with: indent).size(withAttributes: [.font: body]).width
+                // Every kind of marker takes the same column, so the words line up.
+                var isNumbered = false
+                if case .numbered = line.kind { isNumbered = true }
+                // A drawn marker's characters are never seen, and `x` is wider than a space,
+                // so all but the last take no room. That one keeps the height of the line.
+                if !isNumbered {
+                    storage.addAttribute(
+                        .font, value: NSFont.systemFont(ofSize: 0.01),
+                        range: NSRange(location: line.marker.location, length: line.marker.length - 1)
+                    )
+                }
+                let shown = isNumbered ? (storage.string as NSString).substring(with: line.marker) : " "
+                let shownWidth = shown.size(withAttributes: [.font: body]).width
+                let spare = markerColumn - shownWidth
+                width += shownWidth
+                // A long number keeps its own width.
+                let kern = isNumbered ? max(4, spare) : spare
+                storage.addAttribute(.paragraphStyle, value: paragraph(hanging: width + kern), range: whole)
+                storage.addAttribute(.kern, value: kern, range: NSRange(location: line.contentStart - 1, length: 1))
+                storage.addAttribute(.foregroundColor, value: isNumbered ? faint : NSColor.clear, range: line.marker)
                 if case .todo(let done) = line.kind {
                     decorations.append(.init(kind: .checkbox(done), range: line.marker))
-                    if done {
+                    // A task's description only ticks the box; a file also crosses the words out.
+                    if done, textView.blocks == nil {
                         storage.addAttributes([
                             .foregroundColor: faint, .strikethroughStyle: NSUnderlineStyle.single.rawValue,
                         ], range: NSRange(location: line.contentStart, length: NSMaxRange(line.range) - line.contentStart))
                     }
-                } else {
+                } else if !isNumbered {
                     decorations.append(.init(kind: .bullet, range: line.marker))
                 }
-            case .numbered:
-                storage.addAttribute(.foregroundColor, value: faint, range: line.marker)
             case .quote:
                 storage.addAttributes([
                     .foregroundColor: NSColor.white.withAlphaComponent(0.62),
@@ -85,6 +102,22 @@ enum MarkdownStyler {
                     .paragraphStyle: paragraph(spacing: 0, indent: 10),
                 ], range: whole)
                 if line.kind != .table { decorations.append(.init(kind: .code, range: whole)) }
+            case .image(let path):
+                if let image = textView.image(at: path) {
+                    let width = min(image.size.width, 640)
+                    let height = min(360, width * image.size.height / image.size.width)
+                    let style = NSMutableParagraphStyle()
+                    style.minimumLineHeight = height
+                    style.maximumLineHeight = height
+                    style.paragraphSpacing = 8
+                    // The source is kept, too small to see and on one line.
+                    storage.addAttributes([
+                        .font: NSFont.systemFont(ofSize: 0.1), .foregroundColor: NSColor.clear,
+                        .paragraphStyle: style,
+                    ], range: whole)
+                    decorations.append(.init(kind: .image(image), range: line.range))
+                    isCode = true
+                }
             case .paragraph:
                 break
             }
@@ -152,7 +185,7 @@ enum MarkdownStyler {
 /// Leaves hidden markers without glyphs and draws the parts that are not text.
 final class MarkdownLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     struct Decoration {
-        enum Kind { case bullet, checkbox(Bool), quote, divider, code }
+        enum Kind { case bullet, checkbox(Bool), quote, divider, code, image(NSImage) }
         let kind: Kind
         let range: NSRange
     }
@@ -203,9 +236,16 @@ final class MarkdownLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             .offsetBy(dx: origin.x, dy: origin.y)
 
         switch decoration.kind {
+        case .image(let image):
+            let scale = min(1, line.height / image.size.height, line.width / image.size.width)
+            image.draw(
+                in: NSRect(x: line.minX + container.lineFragmentPadding, y: line.minY,
+                           width: image.size.width * scale, height: image.size.height * scale),
+                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
+            )
         case .bullet:
             NSColor.white.withAlphaComponent(0.7).setFill()
-            NSBezierPath(ovalIn: NSRect(x: box.minX + 2, y: box.midY - 2.5, width: 5, height: 5)).fill()
+            NSBezierPath(ovalIn: NSRect(x: box.minX + 5.5, y: box.midY - 2.5, width: 5, height: 5)).fill()
         case .checkbox(let done):
             let square = NSRect(x: box.minX + 1, y: box.midY - 7, width: 14, height: 14)
             let path = NSBezierPath(roundedRect: square, xRadius: 3, yRadius: 3)

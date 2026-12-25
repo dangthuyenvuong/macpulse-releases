@@ -29,7 +29,7 @@ enum WindowSnapshot {
         // So are the task dialog and the column settings.
         switch ProcessInfo.processInfo.environment["MACPULSE_BOARD_SCREEN"] {
         case "task":
-            window = NSApp.windows.compactMap(\.attachedSheet).first ?? window
+            window = NSApp.windows.first { $0 is NSPanel && $0.isVisible } ?? window
         case "settings":
             window = NSApp.windows.first { $0.className.contains("Popover") && $0.isVisible } ?? window
         default:

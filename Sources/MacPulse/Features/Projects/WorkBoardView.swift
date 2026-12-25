@@ -93,7 +93,6 @@ struct WorkBoardView: View {
         }
     }
 
-    @State private var draft: WorkCard?
     @State private var naming: Naming?
     @State private var name = ""
     @State private var deletingColumn: WorkBoard.Column?
@@ -110,6 +109,11 @@ struct WorkBoardView: View {
         }
     }
 
+    /// A task opens in a window of its own, so the board stays usable.
+    private func open(_ card: WorkCard) {
+        model.openCard(card, board: board.id)
+    }
+
     private func ask(_ target: Naming, current: String = "") {
         name = current
         naming = target
@@ -120,9 +124,6 @@ struct WorkBoardView: View {
             kanban
         }
         .onAppear { applyDebugHooks() }
-        .sheet(item: $draft) { item in
-            WorkCardEditor(card: item, board: board, change: { change($0) }) { draft = nil }
-        }
         .alert(
             "Không chuyển được công việc",
             isPresented: Binding(get: { blocked != nil }, set: { if !$0 { blocked = nil } }),
@@ -162,7 +163,7 @@ struct WorkBoardView: View {
     private func applyDebugHooks() {
         #if DEBUG
         switch ProcessInfo.processInfo.environment["MACPULSE_BOARD_SCREEN"] {
-        case "task": draft = board.cards.first
+        case "task": if let card = board.cards.first { open(card) }
         case "settings":
             Task {
                 try? await Task.sleep(for: .seconds(1))
@@ -313,6 +314,7 @@ struct WorkBoardView: View {
             .padding(.trailing, 8)
             .frame(height: 40)
             .contentShape(Rectangle())
+            .onTapGesture(count: 2) { ask(.column(column.id), current: column.name) }
             .draggable("column:\(column.id.uuidString)") {
                 Text(column.name).font(.system(size: 13, weight: .semibold))
                     .padding(10)
@@ -327,25 +329,32 @@ struct WorkBoardView: View {
                     .foregroundStyle(Theme.secondaryText)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 8) {
-                        ForEach(items) { card in
-                            cardView(card, column: column)
+                GeometryReader { space in
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            ForEach(items) { card in
+                                cardView(card, column: column)
+                            }
                         }
+                        .padding(8)
+                        // The room below the last card takes the double click too.
+                        .frame(maxWidth: .infinity, minHeight: space.size.height, alignment: .top)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) { open(WorkCard(columnID: column.id)) }
                     }
-                    .padding(8)
                 }
-                .frame(maxHeight: .infinity)
             }
 
             footer(column)
         }
-        .onTapGesture(count: 2) { draft = WorkCard(columnID: column.id) }
+        // Without it an empty column has nothing to click on.
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { open(WorkCard(columnID: column.id)) }
     }
 
     @ViewBuilder
     private func columnActions(_ column: WorkBoard.Column) -> some View {
-        Button("Thêm công việc") { draft = WorkCard(columnID: column.id) }
+        Button("Thêm công việc") { open(WorkCard(columnID: column.id)) }
         Button("Đổi tên cột…") { ask(.column(column.id), current: column.name) }
         Button("Cài đặt cột…") { settingsColumn = column.id }
         Divider()
@@ -385,36 +394,15 @@ struct WorkBoardView: View {
     }
 
     private func footer(_ column: WorkBoard.Column) -> some View {
-        let templates = board.templates ?? []
-        return HStack(spacing: 4) {
-            Button { draft = WorkCard(columnID: column.id) } label: {
-                Label("Thêm công việc", systemImage: "plus")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.tertiaryText)
-                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                    .padding(.horizontal, 8)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            BoardMenu(title: "Tạo từ mẫu", icon: "rectangle.3.group") {
-                if templates.isEmpty {
-                    Text("Chưa có mẫu. Chuột phải một công việc để lưu làm mẫu.")
-                } else {
-                    ForEach(templates) { template in
-                        Button(template.title) { draft = template.copy(to: column.id) }
-                    }
-                    Divider()
-                    Menu("Xóa mẫu") {
-                        ForEach(templates) { template in
-                            Button(template.title, role: .destructive) {
-                                change { $0.templates?.removeAll { $0.id == template.id } }
-                            }
-                        }
-                    }
-                }
-            }
+        Button { open(WorkCard(columnID: column.id)) } label: {
+            Label("Thêm công việc", systemImage: "plus")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.tertiaryText)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .padding(.horizontal, 8)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .padding(8)
     }
 
@@ -426,9 +414,9 @@ struct WorkBoardView: View {
                     Capsule().fill(BoardStyle.accent).frame(height: 2).offset(y: -5)
                 }
             }
-            .onTapGesture { draft = card }
+            .onTapGesture { open(card) }
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { draft = card }
+            .accessibilityAction { open(card) }
             .draggable(card.id.uuidString) {
                 WorkCardTile(card: card, hidesDeadline: false)
                     .frame(width: BoardStyle.columnWidth - 16)
@@ -439,7 +427,7 @@ struct WorkBoardView: View {
                 if active { hoverCard = card.id } else if hoverCard == card.id { hoverCard = nil }
             }
             .contextMenu {
-                Button("Mở") { draft = card }
+                Button("Mở") { open(card) }
                 Button(card.pinned == true ? "Bỏ ghim" : "Ghim lên đầu") {
                     update(card) { $0.pinned = $0.pinned != true }
                 }
@@ -449,9 +437,6 @@ struct WorkBoardView: View {
                     }
                 }
                 Button("Nhân bản") { update(card.copy(to: column.id)) { _ in } }
-                Button("Lưu làm mẫu") {
-                    change { $0.templates = ($0.templates ?? []) + [card.copy(to: card.columnID)] }
-                }
                 Divider()
                 Button("Lưu trữ") { update(card) { $0.archived = Date() } }
             }
@@ -485,10 +470,15 @@ struct WorkCardTile: View {
                 if card.pinned == true {
                     Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Theme.secondaryText)
                 }
+                if card.percent == 100 {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.green)
+                        .accessibilityLabel("Đã hoàn thành")
+                }
                 Text(card.displayTitle)
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(3)
-                    .strikethrough(card.percent == 100, color: Theme.tertiaryText)
             }
             if card.percent > 0 && card.percent < 100 {
                 ProgressView(value: Double(card.percent), total: 100)
@@ -498,11 +488,8 @@ struct WorkCardTile: View {
                 if card.priority != .normal {
                     Label(card.priority.title, systemImage: "flag.fill").foregroundStyle(card.priority.color)
                 }
-                if let list = card.checklist, !list.isEmpty {
-                    Label("\(list.filter(\.done).count)/\(list.count)", systemImage: "checklist")
-                }
-                if let count = card.comments?.count, count > 0 {
-                    Label("\(count)", systemImage: "bubble.left")
+                if card.todos.total > 0 {
+                    Label("\(card.todos.done)/\(card.todos.total)", systemImage: "checklist")
                 }
                 if card.isTiming { Image(systemName: "timer").foregroundStyle(BoardStyle.accent) }
                 Spacer(minLength: 0)

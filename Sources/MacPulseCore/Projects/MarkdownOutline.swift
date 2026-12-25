@@ -8,6 +8,8 @@ public struct MarkdownLine: Equatable, Sendable {
         case heading(Int)
         case numbered(Int)
         case todo(done: Bool)
+        /// A line holding only `![name](path)`.
+        case image(String)
     }
 
     public let kind: Kind
@@ -88,6 +90,12 @@ public enum MarkdownOutline {
             return (.divider, rest.utf16.count)
         }
         if body.hasPrefix("|") { return (.table, 0) }
+        if body.hasPrefix("!["), body.hasSuffix(")"), let middle = body.range(of: "](") {
+            let path = body[middle.upperBound...].dropLast()
+            if !path.isEmpty, !path.contains(where: { "()".contains($0) || $0.isWhitespace }) {
+                return (.image(String(path)), 0)
+            }
+        }
         let hashes = rest.prefix { $0 == "#" }.count
         if (1...6).contains(hashes), rest.dropFirst(hashes).hasPrefix(" ") {
             return (.heading(hashes), hashes + 1)
