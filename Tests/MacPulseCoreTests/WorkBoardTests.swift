@@ -3,32 +3,110 @@ import Testing
 import MacPulseCore
 
 struct WorkBoardTests {
-    @Test func selectionAndCardsStayWithProject() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let file = root.appendingPathComponent("projects.json")
-        let store = WorkBoardStore(projectsFile: file, project: UUID())
-        var boards = try store.load()
-        let first = boards.selectedID
-        boards.add("Sprint")
-        var board = try #require(boards.selected)
-        var card = WorkCard(columnID: board.columns[0].id)
-        card.title = "Kiểm thử"
-        card.due = Date(timeIntervalSinceReferenceDate: 86400)
-        #expect(card.schedule?.lowerBound == card.due)
-        board.cards.append(card)
-        board.move(card.id, to: UUID())
-        #expect(board.cards.first?.columnID == board.columns[0].id)
-        board.move(card.id, to: board.columns[1].id)
-        #expect(board.cards.first?.columnID == board.columns[1].id)
-        boards.boards[1] = board
-        try store.save(boards)
-        #expect(try store.load() == boards)
-        #expect(try WorkBoardStore(projectsFile: file, project: UUID()).load().boards.count == 1)
-        boards.remove(board.id)
-        #expect(boards.selectedID == first)
-        try Data("invalid".utf8).write(to: store.file)
-        #expect(throws: DecodingError.self) { try store.load() }
+    private struct Fixture {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let project = UUID()
+        var root: URL { base.appendingPathComponent("repo") }
+        var store: WorkBoardStore {
+            WorkBoardStore(projectsFile: base.appendingPathComponent("projects.json"), project: project, root: root)
+        }
+
+        init() throws {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        }
+
+        func task(_ card: UUID, board: UUID) -> URL {
+            store.folder.appendingPathComponent("\(board.uuidString)/tasks/\(card.uuidString).json")
+        }
+
+        func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+    }
+
+    @Test func boardsAreSavedInsideTheProject() throws {
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.base) }
+        let store = fixture.store
+        #expect(try store.load() == nil)
+        // Looking at the default board writes nothing into the project.
+        _ = try store.update(fallback: WorkBoards()) { _ in }
+        #expect(!fixture.exists(store.folder))
+        let rules = store.folder.deletingLastPathComponent().appendingPathComponent("AGENTS.md")
+        #expect(!fixture.exists(rules))
+
+        var card = WorkCard(columnID: UUID())
+        var other = card
+        let saved = try store.update(fallback: WorkBoards()) { data in
+            data.add("Sprint")
+            card.columnID = data.boards[1].columns[0].id
+            card.title = "Kiểm thử"
+            other = card.copy(to: card.columnID)
+            data.boards[1].cards = [card, other]
+        }.boards
+        let board = saved.boards[1]
+        #expect(fixture.exists(fixture.task(card.id, board: board.id)))
+        #expect(try store.load() == saved)
+        // The rules are written once and then belong to the user.
+        #expect(fixture.exists(rules))
+        try Data("mine".utf8).write(to: rules)
+
+        let removed = try store.update(fallback: saved) { $0.boards[1].cards.removeFirst() }.boards
+        #expect(!fixture.exists(fixture.task(card.id, board: board.id)))
+        #expect(try store.load() == removed)
+        #expect(try String(contentsOf: rules, encoding: .utf8) == "mine")
+
+        _ = try store.update(fallback: removed) { $0.remove(board.id) }
+        #expect(!fixture.exists(store.folder.appendingPathComponent(board.id.uuidString)))
+        #expect(try store.load()?.boards.map(\.id) == [saved.boards[0].id])
+    }
+
+    @Test func changesMadeOutsideAreKept() throws {
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.base) }
+        let store = fixture.store
+        let stale = try store.update(fallback: WorkBoards()) { $0.boards[0].name = "A" }.boards
+        let board = stale.boards[0]
+        // As if pulled from git: a task the app has not seen, in a column that is gone.
+        let pulled = WorkCard(columnID: UUID())
+        try JSONEncoder().encode(pulled).write(to: fixture.task(pulled.id, board: board.id))
+        let next = try store.update(fallback: stale) { $0.boards[0].name = "B" }.boards
+        #expect(next.boards[0].cards.map(\.id) == [pulled.id])
+        #expect(next.boards[0].cards[0].columnID == board.columns[0].id)
+        #expect(fixture.exists(fixture.task(pulled.id, board: board.id)))
+
+        try Data("<<<<<<< HEAD".utf8).write(to: fixture.task(pulled.id, board: board.id))
+        #expect(throws: CocoaError.self) { try store.load() }
+    }
+
+    @Test func oldBoardsMoveIntoTheProject() throws {
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.base) }
+        let store = fixture.store
+        var old = WorkBoards()
+        old.add("Sprint")
+        old.boards[1].cards = [WorkCard(columnID: old.boards[1].columns[0].id)]
+        try FileManager.default.createDirectory(
+            at: store.legacyFile.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try JSONEncoder().encode(old).write(to: store.legacyFile)
+        #expect(try store.load() == old)
+        #expect(!fixture.exists(store.legacyFile))
+        #expect(fixture.exists(store.legacyFile.appendingPathExtension("migrated")))
+        #expect(try store.load() == old)
+    }
+
+    @Test func linksAndMissingFoldersAreRefused() throws {
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.base) }
+        let elsewhere = fixture.base.appendingPathComponent("elsewhere")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let link = fixture.root.appendingPathComponent(".macpulse")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+        #expect(throws: CocoaError.self) { try fixture.store.load() }
+        try FileManager.default.removeItem(at: fixture.root)
+        #expect(throws: CocoaError.self) {
+            try fixture.store.update(fallback: WorkBoards()) { $0.add("x") }
+        }
+        #expect(!fixture.exists(fixture.root))
     }
 
     @Test func columnsAndPriority() throws {
@@ -116,6 +194,16 @@ struct WorkBoardTests {
         #expect(board.cards[0].archived != nil)
     }
 
+    @Test func todosInTheDescriptionCountTowardsProgress() {
+        var card = WorkCard(columnID: UUID())
+        card.notes = "- [x] a\n- [ ] b\n```\n- [ ] code\n```"
+        card.checklist = [.init("c"), .init("d")]
+        #expect(card.todos.total == 4 && card.percent == 25)
+        card.setCompleted(true)
+        #expect(card.notes == "- [x] a\n- [x] b\n```\n- [ ] code\n```")
+        #expect(card.percent == 100)
+    }
+
     @Test func completingACardTicksItsChecklist() {
         var card = WorkCard(columnID: UUID())
         card.checklist = [.init("a"), .init("b")]
@@ -123,5 +211,53 @@ struct WorkBoardTests {
         #expect(card.percent == 100)
         card.setCompleted(false)
         #expect(card.percent == 0)
+    }
+}
+
+struct MarkdownShortcutTests {
+    @Test func slashOpensAtTheStartOfALine() {
+        #expect(MarkdownShortcuts.slash(in: "a\n/to", caret: 5)?.query == "to")
+        #expect(MarkdownShortcuts.slash(in: "- /", caret: 3)?.range == NSRange(location: 0, length: 3))
+        #expect(MarkdownShortcuts.slash(in: "a /", caret: 3) == nil)
+        #expect(MarkdownShortcuts.slash(in: "```\n/", caret: 5) == nil)
+        #expect(MarkdownShortcuts.slash(in: "/usr/bin", caret: 8) == nil)
+        #expect(NoteBlock.matching("tieu de").count == 3)
+        #expect(NoteBlock.matching("anh").contains(.image))
+    }
+
+    @Test func bracketsBecomeAToDo() {
+        #expect(MarkdownShortcuts.todoBracket(in: "[", at: 1) == NSRange(location: 0, length: 1))
+        #expect(MarkdownShortcuts.todoBracket(in: "- [", at: 3) == NSRange(location: 0, length: 3))
+        #expect(MarkdownShortcuts.todoBracket(in: "a [", at: 3) == nil)
+    }
+
+    @Test func imageLines() {
+        #expect(MarkdownOutline.lines(of: "![a](images/x.png)")[0].kind == .image("images/x.png"))
+        #expect(MarkdownOutline.lines(of: "see ![a](x.png)")[0].kind == .paragraph)
+    }
+
+    @Test func picturesStayInTheBoard() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let store = WorkBoardStore(projectsFile: base.appendingPathComponent("p.json"), project: UUID(), root: base)
+        let source = base.appendingPathComponent("shot.PNG")
+        try Data([1, 2, 3]).write(to: source)
+        let board = UUID()
+        let path = try store.addImage(source, board: board)
+        #expect(store.imageURL(path, board: board) != nil)
+        #expect(store.imageURL("images/../../shot.PNG", board: board) == nil)
+        #expect(store.imageURL("../shot.PNG", board: board) == nil)
+    }
+
+    @Test func anOpenTaskFollowsChangesWithoutLosingItsEdits() {
+        let old = WorkCard(columnID: UUID())
+        var editing = old
+        editing.title = "typing "
+        var new = old
+        new.title = "typing"
+        new.columnID = UUID()
+        let merged = editing.merging(old: old, new: new)
+        #expect(merged.title == "typing " && merged.columnID == new.columnID)
     }
 }

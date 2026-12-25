@@ -2,22 +2,17 @@ import AppKit
 import MacPulseCore
 import SwiftUI
 
-/// The task dialog: properties, checklist and description on the left, comments
-/// and history on the right. Changes are saved as they are made; a new card
+/// The task dialog: properties, checklist and description. Changes are saved as they are made; a new card
 /// left empty is never stored.
 struct WorkCardEditor: View {
     let board: WorkBoard
+    /// Where pictures in the description are kept; nil when there is nowhere.
+    let blocks: MarkdownBlockSupport?
     let change: ((inout WorkBoard) -> Void) -> Bool
     let close: () -> Void
 
-    private enum Tab: String, CaseIterable { case comments = "Bình luận", history = "Lịch sử thay đổi" }
-
     @State private var card: WorkCard
     @State private var discarded = false
-    @State private var expanded = false
-    @AppStorage("projects.taskActivityPanel") private var showsActivity = true
-    @State private var tab = Tab.comments
-    @State private var comment = ""
     @State private var showingDates = false
     @State private var showingProgress = false
     @State private var deleting = false
@@ -25,9 +20,6 @@ struct WorkCardEditor: View {
     @State private var saveFailed = false
     @FocusState private var titleFocused: Bool
     @FocusState private var focusedItem: UUID?
-    /// Kept from the first showing: later the key window is the dialog itself,
-    /// and sizing from it made the dialog shrink with every change.
-    @State private var windowSize: CGSize
     /// Optional fields added with "Thêm field" but not filled in yet.
     @State private var added: Set<Field> = []
     @State private var choosingAssignee = false
@@ -46,67 +38,56 @@ struct WorkCardEditor: View {
         }
     }
 
-    init(card: WorkCard, board: WorkBoard,
+    init(card: WorkCard, board: WorkBoard, blocks: MarkdownBlockSupport?,
          change: @escaping ((inout WorkBoard) -> Void) -> Bool, close: @escaping () -> Void) {
         _card = State(initialValue: card)
         self.board = board
+        self.blocks = blocks
         self.change = change
         self.close = close
-        let parent = NSApp.mainWindow?.contentView?.bounds.size
-        _windowSize = State(initialValue: parent ?? CGSize(width: 1280, height: 820))
     }
 
     private var stored: WorkCard? { board.cards.first { $0.id == card.id } }
     private var column: WorkBoard.Column? { board.columns.first { $0.id == card.columnID } }
     private var hasChecklist: Bool { !(card.checklist ?? []).isEmpty }
 
-    private var size: CGSize {
-        let limit = CGSize(width: max(600, windowSize.width - 48), height: max(420, windowSize.height - 64))
-        let wanted = expanded
-            ? CGSize(width: 1720, height: 1080)
-            : CGSize(width: showsActivity ? 1120 : 900, height: 760)
-        return CGSize(width: min(wanted.width, limit.width), height: min(wanted.height, limit.height))
+    var body: some View {
+        GeometryReader { proxy in
+            content(height: proxy.size.height)
+        }
+        .frame(minWidth: 560, minHeight: 420)
     }
 
-    var body: some View {
+    private func content(height: CGFloat) -> some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 header
+                if saveFailed {
+                    Text("Chưa lưu được").font(.caption).foregroundStyle(Theme.yellow)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if card.archived != nil { archivedBanner }
                         properties
                         Divider().padding(.top, 24).padding(.bottom, 12)
                         if shows(.checklist) { checklist.padding(.bottom, 8) }
-                        description
+                        description(height: max(240, height - 380))
                     }
                     .padding(.bottom, 20)
                 }
             }
             .padding(.horizontal, 28)
             .padding(.top, 24)
-            if showsActivity {
-                Rectangle().fill(Theme.divider).frame(width: 1).padding(.vertical, 24)
-                activity
-                    .frame(width: 294)
-                    .padding(.horizontal, 26)
-                    .padding(.vertical, 24)
-            }
         }
-        .frame(width: size.width, height: size.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.sidebarBackground)
-        // Esc and a click outside close it; there is no close button.
-        .background {
-            Button("Đóng", action: close).keyboardShortcut(.cancelAction).hidden()
-            OutsideClick(action: close)
-        }
         .tooltipHost()
         // Only a new card starts in the title; macOS would otherwise select it.
         .onAppear {
             let isNew = stored == nil
             DispatchQueue.main.async {
                 if isNew { titleFocused = true }
-                else { NSApp.windows.compactMap(\.attachedSheet).first?.makeFirstResponder(nil) }
+                else { WorkCardWindow.current?.makeFirstResponder(nil) }
             }
         }
         // Saved a moment after the last change, and when the dialog goes.
@@ -116,6 +97,14 @@ struct WorkCardEditor: View {
         }
         .onChange(of: card.columnID) { save() }
         .onDisappear { save() }
+        // Closing the window or quitting must not lose the last words typed.
+        .onReceive(NotificationCenter.default.publisher(for: .workCardWillClose)) { _ in save() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in save() }
+        // The board stays usable beside this window, and git may change it too.
+        .onChange(of: stored) { old, new in
+            guard let old else { return }
+            if let new { card = card.merging(old: old, new: new) } else { finish() }
+        }
         .alert("Xóa công việc này?", isPresented: $deleting) {
             Button("Hủy", role: .cancel) {}
             Button("Xóa", role: .destructive) {
@@ -135,7 +124,9 @@ struct WorkCardEditor: View {
     private func save() {
         guard !discarded else { return }
         var next = card
-        next.title = next.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The field wraps, but a title is one line.
+        next.title = next.title.components(separatedBy: .newlines).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         if let old = stored {
             // The history is the board's, not the dialog's.
             next.history = old.history
@@ -173,7 +164,7 @@ struct WorkCardEditor: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             Button {
                 card.setCompleted(card.percent != 100)
             } label: {
@@ -187,10 +178,11 @@ struct WorkCardEditor: View {
             .tooltip(card.percent == 100 ? "Mở lại công việc" : "Đánh dấu hoàn thành")
             .accessibilityLabel(card.percent == 100 ? "Mở lại công việc" : "Đánh dấu hoàn thành")
 
-            TextField("Tên công việc", text: $card.title)
+            TextField("Tên công việc", text: $card.title, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 24, weight: .bold))
                 .focused($titleFocused)
+                .onSubmit { titleFocused = false }
 
             Button { showingProgress = true } label: {
                 HStack(spacing: 6) {
@@ -211,12 +203,6 @@ struct WorkCardEditor: View {
             .buttonStyle(.plain)
             .popover(isPresented: $showingProgress, arrowEdge: .bottom) { progressPicker }
 
-            IconButton(
-                title: expanded ? "Thu nhỏ" : "Mở rộng",
-                icon: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                side: 28
-            ) { expanded.toggle() }
-
             if stored != nil {
                 BoardMenu(title: "Thao tác khác") {
                     Button(card.pinned == true ? "Bỏ ghim" : "Ghim") { card.pinned = card.pinned != true }
@@ -235,18 +221,14 @@ struct WorkCardEditor: View {
                     Button("Xóa…", role: .destructive) { deleting = true }
                 }
             }
-            IconButton(
-                title: showsActivity ? "Ẩn hoạt động" : "Hiện hoạt động",
-                icon: "sidebar.right", side: 28, isActive: showsActivity
-            ) { showsActivity.toggle() }
         }
         .padding(.bottom, 12)
     }
 
     private var progressPicker: some View {
         VStack(spacing: 2) {
-            if hasChecklist {
-                Text("Tiến độ tính theo việc con.").font(.system(size: 12)).padding(8)
+            if card.todos.total > 0 {
+                Text("Tiến độ tính theo checklist.").font(.system(size: 12)).padding(8)
             } else {
                 ForEach(Array(stride(from: 0, through: 100, by: 10)), id: \.self) { step in
                     WorkMenuRow(title: "\(step)%", icon: step == card.percent ? "checkmark" : "circle.dotted") {
@@ -507,7 +489,6 @@ struct WorkCardEditor: View {
                         set: { text in editItem(item.id) { $0.text = text } }
                     ))
                     .textFieldStyle(.plain)
-                    .strikethrough(item.done)
                     .focused($focusedItem, equals: item.id)
                     .onSubmit { addItem(after: item.id) }
                     BoardMenu(title: "Tùy chọn việc con") {
@@ -550,97 +531,18 @@ struct WorkCardEditor: View {
         card.checklist?.removeAll { $0.id == id }
     }
 
-    private var description: some View {
+    private func description(height: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
-            MarkdownEditorView(text: card.notes, inset: NSSize(width: 0, height: 6)) { card.notes = $0 }
-                // It scrolls by itself, so it takes a set share of the dialog.
-                .frame(height: max(240, size.height - 380))
+            MarkdownEditorView(text: card.notes, inset: NSSize(width: 0, height: 6), blocks: blocks) { card.notes = $0 }
+                // It scrolls by itself, so it takes a set share of the window.
+                .frame(height: height)
             if card.notes.isEmpty {
-                Text("Mô tả công việc này…")
+                Text("Mô tả công việc này… Gõ / để chèn khối, [] để tạo việc cần làm")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.tertiaryText)
                     .padding(.top, 6)
                     .allowsHitTesting(false)
             }
         }
-    }
-
-    // MARK: - Comments and history
-
-    private var activity: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
-                ForEach(Tab.allCases, id: \.self) { item in
-                    Button { tab = item } label: {
-                        Text(item.rawValue)
-                            .font(.system(size: 13, weight: tab == item ? .semibold : .regular))
-                            .foregroundStyle(tab == item ? Color.white : Theme.secondaryText)
-                            .padding(.horizontal, 12)
-                            .frame(height: 36)
-                            .overlay(alignment: .bottom) {
-                                Rectangle().fill(tab == item ? BoardStyle.accent : .clear).frame(height: 2)
-                            }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(tab == item ? .isSelected : [])
-                }
-                Spacer(minLength: 0)
-            }
-            Divider()
-            if saveFailed {
-                Text("Chưa lưu được").font(.caption).foregroundStyle(Theme.yellow).padding(.top, 6)
-            }
-            let entries = tab == .comments ? card.comments ?? [] : (stored?.history ?? []).reversed()
-            if entries.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: tab == .comments ? "bubble" : "clock").font(.system(size: 24))
-                    Text(tab == .comments ? "Chưa có bình luận nào" : "Chưa có thay đổi nào")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(tab == .comments ? "Hãy là người đầu tiên để lại bình luận." : "Các thay đổi sẽ hiện ở đây.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.secondaryText)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 52)
-                Spacer(minLength: 0)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(entries) { entry in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(markdown(entry.text)).font(.system(size: 12)).textSelection(.enabled)
-                                Text(entry.date.formatted(.vietnamese.day().month().hour().minute()))
-                                    .font(.system(size: 10)).foregroundStyle(Theme.tertiaryText)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contextMenu {
-                                if tab == .comments {
-                                    Button("Xóa bình luận", role: .destructive) {
-                                        card.comments?.removeAll { $0.id == entry.id }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 12)
-                }
-                .defaultScrollAnchor(tab == .comments ? .bottom : .top)
-            }
-            if tab == .comments {
-                Divider().padding(.bottom, 12)
-                WorkCommentBox(text: $comment) {
-                    let text = comment.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { return }
-                    card.comments = (card.comments ?? []) + [.init(text)]
-                    comment = ""
-                }
-            }
-        }
-    }
-
-    private func markdown(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }
 }

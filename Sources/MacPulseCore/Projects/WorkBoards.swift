@@ -57,15 +57,23 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
         created = Date()
     }
 
-    /// The checklist decides when there is one.
-    public var percent: Int {
-        if let checklist, !checklist.isEmpty {
-            return checklist.filter(\.done).count * 100 / checklist.count
+    /// The sub-tasks and the to-dos written in the description, together.
+    public var todos: (done: Int, total: Int) {
+        let written = MarkdownOutline.lines(of: notes).compactMap { line in
+            if case .todo(let done) = line.kind { done } else { nil }
         }
+        let list = checklist ?? []
+        return (list.filter(\.done).count + written.filter { $0 }.count, list.count + written.count)
+    }
+
+    /// The to-dos decide when there are any.
+    public var percent: Int {
+        let todos = todos
+        if todos.total > 0 { return todos.done * 100 / todos.total }
         return min(100, max(0, progress ?? 0))
     }
 
-    /// Finishing or reopening a card does the same to everything in its checklist.
+    /// Finishing or reopening a card does the same to all of its to-dos.
     public mutating func setCompleted(_ done: Bool) {
         progress = done ? 100 : 0
         checklist = checklist?.map { item in
@@ -73,6 +81,14 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
             item.done = done
             return item
         }
+        let text = NSMutableString(string: notes)
+        for line in MarkdownOutline.lines(of: notes) {
+            // The mark inside `- [ ] `; one character either way, so ranges hold.
+            if case .todo = line.kind {
+                text.replaceCharacters(in: NSRange(location: line.marker.location + 3, length: 1), with: done ? "x" : " ")
+            }
+        }
+        notes = text as String
     }
 
     /// Nothing typed in it yet, so closing its dialog discards it.
@@ -123,6 +139,20 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
         }
     }
 
+    /// An open editor taking in a change made elsewhere: a field follows unless it
+    /// has an edit of its own that is not saved yet.
+    public func merging(old: WorkCard, new: WorkCard) -> WorkCard {
+        var card = self
+        func take<V: Equatable>(_ path: WritableKeyPath<WorkCard, V>) {
+            if card[keyPath: path] == old[keyPath: path] { card[keyPath: path] = new[keyPath: path] }
+        }
+        take(\.columnID); take(\.title); take(\.notes); take(\.assignee); take(\.priority)
+        take(\.start); take(\.due); take(\.progress); take(\.checklist); take(\.pinned)
+        take(\.archived); take(\.comments); take(\.timerStarted); take(\.trackedSeconds)
+        card.history = new.history
+        return card
+    }
+
     public mutating func log(_ text: String) {
         history = Array(((history ?? []) + [Entry(text)]).suffix(100))
     }
@@ -169,7 +199,11 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
     public var templates: [WorkCard]?
 
     public init(_ name: String) {
-        id = UUID()
+        self.init(id: UUID(), name: name)
+    }
+
+    init(id: UUID, name: String) {
+        self.id = id
         self.name = name
     }
 
@@ -187,7 +221,7 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
         guard let column = columns.first(where: { $0.id == columnID }),
               cards.first(where: { $0.id == card.id })?.columnID != columnID else { return nil }
         if column.requireSubtasksDone == true, column.autoCompleteOnMove != true,
-           (card.checklist ?? []).contains(where: { !$0.done }) {
+           card.todos.done < card.todos.total {
             return .unfinishedChecklist
         }
         let owner = card.assignee.trimmingCharacters(in: .whitespaces)
@@ -322,6 +356,11 @@ public struct WorkBoards: Codable, Equatable, Sendable {
         selectedID = first.id
     }
 
+    init(boards: [WorkBoard], selectedID: UUID?) {
+        self.boards = boards
+        self.selectedID = boards.contains { $0.id == selectedID } ? selectedID : boards.first?.id
+    }
+
     public var selected: WorkBoard? {
         boards.first { $0.id == selectedID } ?? boards.first
     }
@@ -338,28 +377,3 @@ public struct WorkBoards: Codable, Equatable, Sendable {
     }
 }
 
-public struct WorkBoardStore: Sendable {
-    public let file: URL
-    private static let limit = 8 * 1024 * 1024
-
-    public init(projectsFile: URL, project: UUID) {
-        file = projectsFile.deletingLastPathComponent()
-            .appendingPathComponent("boards/\(project.uuidString).json")
-    }
-
-    public func load() throws -> WorkBoards {
-        guard FileManager.default.fileExists(atPath: file.path) else { return WorkBoards() }
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        let data = try handle.read(upToCount: Self.limit + 1) ?? Data()
-        guard data.count <= Self.limit else { throw CocoaError(.fileReadTooLarge) }
-        return try JSONDecoder().decode(WorkBoards.self, from: data)
-    }
-
-    public func save(_ boards: WorkBoards) throws {
-        let data = try JSONEncoder().encode(boards)
-        guard data.count <= Self.limit else { throw CocoaError(.fileWriteOutOfSpace) }
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: file, options: .atomic)
-    }
-}

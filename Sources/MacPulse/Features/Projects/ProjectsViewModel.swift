@@ -77,38 +77,89 @@ final class ProjectsViewModel {
     /// Which view the left column shows; each project keeps its own.
     private(set) var workBoards: WorkBoards?
     private var loadedBoardsID: UUID?
+    /// Whether the boards shown are in the project's .macpulse folder.
+    @ObservationIgnored private var boardsAreSaved = false
+    /// The last read failure, so a broken file is reported once.
+    @ObservationIgnored private var boardsError: String?
 
-    private func boardStore(_ id: UUID) -> WorkBoardStore {
-        WorkBoardStore(projectsFile: store.fileURL, project: id)
+    /// Boards live in the project folder, or in the first folder of a workspace.
+    private nonisolated static func boardStore(_ project: DevProject, projectsFile: URL) throws -> WorkBoardStore {
+        guard let folder = try project.loadFolders().first else { throw CocoaError(.fileNoSuchFile) }
+        return WorkBoardStore(
+            projectsFile: projectsFile, project: project.id,
+            root: URL(fileURLWithPath: folder.path, isDirectory: true)
+        )
     }
 
     func loadBoards(_ id: UUID?) async {
-        guard let id, loadedBoardsID != id else { return }
-        loadedBoardsID = nil
-        workBoards = nil
-        let storage = boardStore(id)
-        do {
-            let boards = try await Task.detached(priority: .userInitiated) { try storage.load() }.value
-            guard !Task.isCancelled, list.selectedID == id else { return }
-            workBoards = boards
+        guard let id, let project = list.projects.first(where: { $0.id == id }) else { return }
+        if loadedBoardsID != id {
+            loadedBoardsID = nil
+            workBoards = nil
+            boardsError = nil
+        }
+        let file = store.fileURL
+        let result = await Task.detached(priority: .userInitiated) {
+            Result { try Self.boardStore(project, projectsFile: file).load() }
+        }.value
+        guard !Task.isCancelled, list.selectedID == id else { return }
+        show(result, of: id)
+    }
+
+    /// Picks up changes made outside, such as by git.
+    private func reloadBoards(_ project: DevProject) {
+        guard sidebarMode == .boards, loadedBoardsID == project.id else { return }
+        show(Result { try Self.boardStore(project, projectsFile: store.fileURL).load() }, of: project.id)
+    }
+
+    private func show(_ result: Result<WorkBoards?, any Error>, of id: UUID) {
+        switch result {
+        case .success(let found):
+            boardsError = nil
+            // With nothing saved, the default board already shown stays as it is.
+            if found == nil, loadedBoardsID == id, !boardsAreSaved { return }
+            let next = found ?? WorkBoards()
+            boardsAreSaved = found != nil
             loadedBoardsID = id
-        } catch {
-            if !Task.isCancelled { errorMessage = "Không đọc được bảng công việc: \(error.localizedDescription)" }
+            if workBoards != next { workBoards = next }
+        case .failure(let error):
+            let message = "Không đọc được bảng công việc: \(error.localizedDescription)"
+            if boardsError != message { errorMessage = message }
+            boardsError = message
         }
     }
 
     @discardableResult
     func updateBoards(_ change: (inout WorkBoards) -> Void) -> Bool {
-        guard let id = loadedBoardsID, list.selectedID == id, var next = workBoards else { return false }
-        change(&next)
+        guard let id = loadedBoardsID, list.selectedID == id, let current = workBoards else { return false }
+        return updateBoards(of: id, fallback: current, change) != nil
+    }
+
+    /// The task window outlives a switch to another project, so it names its own.
+    func updateBoards(of id: UUID, fallback: WorkBoards, _ change: (inout WorkBoards) -> Void) -> WorkBoards? {
+        guard let project = list.known.first(where: { $0.id == id }) else { return nil }
         do {
-            try boardStore(id).save(next)
-            workBoards = next
-            return true
+            let result = try Self.boardStore(project, projectsFile: store.fileURL)
+                .update(fallback: loadedBoards(of: id) ?? fallback, change)
+            if loadedBoardsID == id {
+                workBoards = result.boards
+                boardsAreSaved = result.isSaved
+            }
+            return result.boards
         } catch {
             errorMessage = "Không lưu được bảng công việc: \(error.localizedDescription)"
-            return false
+            return nil
         }
+    }
+
+    func loadedBoards(of id: UUID) -> WorkBoards? {
+        loadedBoardsID == id ? workBoards : nil
+    }
+
+    func openCard(_ card: WorkCard, board: UUID) {
+        guard let project = selectedProject, let boards = loadedBoards(of: project.id) else { return }
+        let storage = try? Self.boardStore(project, projectsFile: store.fileURL)
+        WorkCardWindow.show(card, board: board, project: project.id, boards: boards, store: storage, model: self)
     }
 
     var sidebarMode: ProjectSidebarMode {
@@ -535,6 +586,7 @@ final class ProjectsViewModel {
         terminalsByProject[id] = nil
         list.remove(id)
         DatabaseConnectionWindow.close(ifFor: id)
+        WorkCardWindow.close(ifFor: id)
         expanded[id] = nil
         let closed = editors.removeValue(forKey: id)?.paths ?? []
         release(closed)
@@ -550,8 +602,9 @@ final class ProjectsViewModel {
     /// Drops a closed project along with what MacPulse saved for it.
     func forget(_ id: UUID) {
         guard !isOpen(id) else { return }
-        let file = boardStore(id).file
-        if FileManager.default.fileExists(atPath: file.path) {
+        // The boards in the project folder stay: forgetting never touches it.
+        for file in WorkBoardStore.supportFiles(projectsFile: store.fileURL, project: id)
+        where FileManager.default.fileExists(atPath: file.path) {
             do { try FileManager.default.trashItem(at: file, resultingItemURL: nil) }
             catch { errorMessage = error.localizedDescription; return }
         }
@@ -815,6 +868,7 @@ final class ProjectsViewModel {
         })
         if configurations != runConfigurations { runConfigurations = configurations }
         showTaskAppearances(in: project)
+        reloadBoards(project)
     }
 
     /// Gives each task terminal the icon, color and group its task has now.
