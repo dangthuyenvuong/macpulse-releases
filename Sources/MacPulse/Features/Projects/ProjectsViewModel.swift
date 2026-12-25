@@ -453,7 +453,8 @@ final class ProjectsViewModel {
             let url = URL(fileURLWithPath: home)
             return ClaudeCatalog(
                 transcripts: url.appendingPathComponent("projects"),
-                desktop: url.appendingPathComponent("desktop")
+                desktop: url.appendingPathComponent("desktop"),
+                live: url.appendingPathComponent("sessions")
             )
         }
         #endif

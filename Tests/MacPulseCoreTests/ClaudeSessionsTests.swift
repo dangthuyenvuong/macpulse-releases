@@ -31,7 +31,10 @@ struct ClaudeSessionsTests {
                     "priorCliSessionIds": [ids[3]]]],
                   to: root.appendingPathComponent("desktop/a/b/local_1.json"))
 
-        let catalog = ClaudeCatalog(transcripts: projects, desktop: root.appendingPathComponent("desktop"))
+        let catalog = ClaudeCatalog(
+            transcripts: projects, desktop: root.appendingPathComponent("desktop"),
+            live: root.appendingPathComponent("sessions")
+        )
         #expect(Set(await catalog.projects().map(\.path)) == ["/w/shop", "/w/other"])
 
         let sessions = await catalog.sessions(of: "/w/shop")
@@ -44,6 +47,21 @@ struct ClaudeSessionsTests {
         #expect(titles[ids[1]] == "Named")
         #expect(titles[ids[2]] == "hello there")
         #expect(sessions.first { $0.id == ids[2] }?.directory == "/w/shop/.claude/worktrees/a")
+    }
+
+    @Test("Only a running process that says it is busy counts as working")
+    func working() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mp-claude-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mine = Int(ProcessInfo.processInfo.processIdentifier)
+        try write([["pid": mine, "sessionId": "working", "status": "busy"]], to: root.appendingPathComponent("1.json"))
+        try write([["pid": mine, "sessionId": "waiting", "status": "idle"]], to: root.appendingPathComponent("2.json"))
+        // No process has this PID: macOS stops at 99998.
+        try write([["pid": 999_999, "sessionId": "crashed", "status": "busy"]], to: root.appendingPathComponent("3.json"))
+        try write([["sessionId": "no-pid", "status": "busy"]], to: root.appendingPathComponent("4.json"))
+
+        let catalog = ClaudeCatalog(transcripts: root, desktop: root, live: root)
+        #expect(await catalog.busySessionIDs() == ["working"])
     }
 
     @Test func linksToTheDesktopAppOnlyForARealID() {

@@ -59,7 +59,7 @@ struct ProjectSidebar: View {
             viewTab("Explorer", icon: "folder", shortcut: "⇧⌘E", mode: .explorer)
             viewTab("Source Control", icon: "arrow.triangle.branch", shortcut: "⌃⇧G", mode: .sourceControl)
                 .overlay(alignment: .topTrailing) { changeBadge }
-            viewTab("Claude Code", icon: "sparkles", mode: .claude)
+            viewTab("Chat AI", icon: "sparkles", mode: .claude)
             Spacer()
             if model.showsClaude {
                 headerButton(

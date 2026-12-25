@@ -9,6 +9,7 @@ struct ClaudeSidebar: View {
 
     @State private var claudeProjects: [ClaudeProject] = []
     @State private var sessions: [ClaudeSession]?
+    @State private var busy: Set<String> = []
     @State private var search = ""
     @State private var showsArchived = false
     /// Raised to read the chats again.
@@ -33,6 +34,13 @@ struct ClaudeSidebar: View {
                     sessions = await model.claude.sessions(of: path)
                 }
                 try? await Task.sleep(for: .seconds(10))
+            }
+        }
+        // Cheap to read, and starting or finishing should show at once.
+        .task {
+            while !Task.isCancelled {
+                busy = await model.claude.busySessionIDs()
+                try? await Task.sleep(for: .seconds(2))
             }
         }
     }
@@ -106,6 +114,7 @@ struct ClaudeSidebar: View {
                         ClaudeSessionRow(
                             session: session,
                             isOpen: model.isClaudeSessionOpen(session.id, in: project.id),
+                            isBusy: busy.contains(session.id),
                             exists: FileManager.default.fileExists(atPath: session.directory)
                         ) {
                             model.showInClaudeApp(session, in: project)
@@ -132,6 +141,7 @@ struct ClaudeSidebar: View {
 private struct ClaudeSessionRow: View {
     let session: ClaudeSession
     let isOpen: Bool
+    let isBusy: Bool
     let exists: Bool
     let action: () -> Void
     @State private var isHovered = false
@@ -139,10 +149,16 @@ private struct ClaudeSessionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Image(systemName: session.isPinned ? "pin.fill" : "bubble.left")
-                    .font(.system(size: 10))
-                    .foregroundStyle(session.isPinned ? Theme.yellow : Theme.secondaryText)
-                    .frame(width: 14)
+                Group {
+                    if isBusy {
+                        WorkingSpinner()
+                    } else {
+                        Image(systemName: session.isPinned ? "pin.fill" : "bubble.left")
+                            .font(.system(size: 10))
+                            .foregroundStyle(session.isPinned ? Theme.yellow : Theme.secondaryText)
+                    }
+                }
+                .frame(width: 14)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(session.title)
                         .font(.system(size: 12))
@@ -169,5 +185,22 @@ private struct ClaudeSessionRow: View {
         .opacity(exists ? 1 : 0.45)
         .onHover { isHovered = $0 }
         .help(exists ? session.title : "Thư mục của chat này không còn: \(session.directory)")
+    }
+}
+
+/// The turning star Claude Code shows while it works.
+private struct WorkingSpinner: View {
+    // U+FE0E keeps the glyphs from turning into emoji.
+    private static let frames = ["·", "✢", "✳\u{FE0E}", "✶", "✻", "✽", "✻", "✶", "✳\u{FE0E}", "✢"]
+    private static let interval = 0.12
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: Self.interval)) { context in
+            let step = Int(context.date.timeIntervalSinceReferenceDate / Self.interval)
+            Text(Self.frames[step % Self.frames.count])
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Color(red: 0.85, green: 0.47, blue: 0.34))
+        }
+        .accessibilityLabel("AI đang làm việc")
     }
 }

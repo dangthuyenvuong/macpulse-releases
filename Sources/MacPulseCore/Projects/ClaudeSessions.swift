@@ -44,6 +44,7 @@ public actor ClaudeCatalog {
 
     private let transcripts: URL
     private let desktop: URL
+    private let live: URL
     /// Parsed transcripts, kept until their file changes.
     private var cache: [URL: (date: Date, head: Head)] = [:]
 
@@ -67,16 +68,18 @@ public actor ClaudeCatalog {
         var priorIDs: [String]
     }
 
-    public init(transcripts: URL, desktop: URL) {
+    public init(transcripts: URL, desktop: URL, live: URL) {
         self.transcripts = transcripts
         self.desktop = desktop
+        self.live = live
     }
 
     public static func standard() -> ClaudeCatalog {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return ClaudeCatalog(
             transcripts: home.appendingPathComponent(".claude/projects"),
-            desktop: home.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions")
+            desktop: home.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions"),
+            live: home.appendingPathComponent(".claude/sessions")
         )
     }
 
@@ -129,6 +132,28 @@ public actor ClaudeCatalog {
             )
         }
         .sorted { (rank($0.id), $1.lastActivity) < (rank($1.id), $0.lastActivity) }
+    }
+
+    /// The chats the AI is working on right now. Claude Code keeps one record
+    /// per running process, named after its PID.
+    public func busySessionIDs() -> Set<String> {
+        let urls = (try? FileManager.default.contentsOfDirectory(
+            at: live, includingPropertiesForKeys: [.fileSizeKey]
+        )) ?? []
+        var result: Set<String> = []
+        for url in urls.filter({ $0.pathExtension == "json" }).prefix(500) {
+            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 100_000,
+                  let data = try? Data(contentsOf: url),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  object["status"] as? String == "busy",
+                  let id = object["sessionId"] as? String,
+                  // A process that crashed leaves its record behind.
+                  let pid = (object["pid"] as? Int).flatMap(pid_t.init(exactly:)), pid > 0,
+                  kill(pid, 0) == 0 || errno == EPERM
+            else { continue }
+            result.insert(id)
+        }
+        return result
     }
 
     // MARK: - Files
