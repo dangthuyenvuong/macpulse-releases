@@ -2,17 +2,26 @@ import AppKit
 import MacPulseCore
 import SwiftUI
 
+enum ProjectSidebarMode: String {
+    case explorer, claude, sourceControl
+}
+
 /// The explorer on the left of a project: view tabs with actions, then the file tree.
 struct ProjectSidebar: View {
     let model: ProjectsViewModel
     let project: DevProject
     let onRemoveProject: () -> Void
+    @State private var claudeReload = 0
 
     var body: some View {
         VStack(spacing: 0) {
             viewTabs
 
-            if let error = model.directoryErrors[project.path] {
+            if model.showsClaude {
+                ClaudeSidebar(model: model, project: project, reload: claudeReload)
+            } else if model.sidebarMode == .sourceControl, model.directoryErrors[project.path] == nil {
+                SourceControlSidebar(model: model, project: project)
+            } else if let error = model.directoryErrors[project.path] {
                 ProjectsEmptyState(
                     icon: "exclamationmark.triangle",
                     title: project.isWorkspace ? "Không mở được workspace" : "Không mở được thư mục",
@@ -45,28 +54,76 @@ struct ProjectSidebar: View {
         }
     }
 
-    /// Only the explorer exists so far.
     private var viewTabs: some View {
-        HStack {
-            Image(systemName: "folder")
-                .font(.system(size: 15))
-                .foregroundStyle(.white)
-                .frame(width: 34, height: 30)
-                .background(
-                    model.focus == .explorer ? Theme.selection : Theme.cardBackgroundStrong,
-                    in: RoundedRectangle(cornerRadius: 7)
-                )
-                .tooltip("Explorer", shortcut: "⇧⌘E")
-                .accessibilityLabel("Explorer")
-                .accessibilityAddTraits(.isSelected)
+        HStack(spacing: 4) {
+            viewTab("Explorer", icon: "folder", shortcut: "⇧⌘E", mode: .explorer)
+            viewTab("Source Control", icon: "arrow.triangle.branch", shortcut: "⌃⇧G", mode: .sourceControl)
+                .overlay(alignment: .topTrailing) { changeBadge }
+            viewTab("Claude Code", icon: "sparkles", mode: .claude)
             Spacer()
-            headerButton("File mới", icon: "doc.badge.plus", shortcut: "⌘N") { create(isFolder: false) }
-            headerButton("Thư mục mới", icon: "folder.badge.plus", shortcut: "⇧⌘N") { create(isFolder: true) }
-            headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
-            headerButton("Thu gọn tất cả", icon: "square.on.square") { model.collapseAll() }
+            if model.showsClaude {
+                headerButton(
+                    model.docksClaude ? "Tách cửa sổ Claude" : "Gắn cửa sổ Claude vào bên phải",
+                    icon: model.docksClaude ? "rectangle.on.rectangle" : "rectangle.righthalf.inset.filled"
+                ) {
+                    model.docksClaude.toggle()
+                    if model.docksClaude { DispatchQueue.main.async { ClaudeDock.shared.show() } }
+                }
+                headerButton("Chat mới", icon: "plus.bubble") { model.newClaudeChat(in: project) }
+                    .disabled(project.claudeProject == nil)
+                headerButton("Làm mới", icon: "arrow.clockwise") { claudeReload += 1 }
+            } else if model.sidebarMode == .sourceControl {
+                headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
+            } else {
+                headerButton("File mới", icon: "doc.badge.plus", shortcut: "⌘N") { create(isFolder: false) }
+                headerButton("Thư mục mới", icon: "folder.badge.plus", shortcut: "⇧⌘N") { create(isFolder: true) }
+                headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
+                headerButton("Thu gọn tất cả", icon: "square.on.square") { model.collapseAll() }
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
+    }
+
+    /// How many files have changed, as on VS Code's Source Control icon.
+    @ViewBuilder
+    private var changeBadge: some View {
+        let count = model.git.changeCount
+        if count > 0 {
+            Text(count > 99 ? "99+" : "\(count)")
+                .font(.system(size: 8.5, weight: .bold).monospacedDigit())
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 3)
+                .frame(minWidth: 13, minHeight: 13)
+                .background(Theme.selection, in: Capsule())
+                .offset(x: 3, y: -2)
+                .allowsHitTesting(false)
+                .accessibilityLabel("\(count) file thay đổi")
+        }
+    }
+
+    private func viewTab(
+        _ title: String, icon: String, shortcut: String? = nil, mode: ProjectSidebarMode
+    ) -> some View {
+        let isSelected = model.sidebarMode == mode
+        return Button {
+            model.sidebarMode = mode
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 15))
+                .foregroundStyle(isSelected ? Color.white : Theme.secondaryText)
+                .frame(width: 34, height: 30)
+                .background(
+                    !isSelected ? .clear
+                        : mode == .explorer && model.focus == .explorer ? Theme.selection : Theme.cardBackgroundStrong,
+                    in: RoundedRectangle(cornerRadius: 7)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .tooltip(title, shortcut: shortcut)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func headerButton(
@@ -116,7 +173,9 @@ struct ProjectSidebar: View {
                         Divider()
                         Button("File mới") { create(isFolder: false, in: project.path) }
                         Button("Thư mục mới") { create(isFolder: true, in: project.path) }
+                        Divider()
                     }
+                    addFolderButton
                 }
             }
             .onChange(of: model.selection) { _, path in
@@ -150,6 +209,10 @@ struct ProjectSidebar: View {
         }
     }
 
+    private var addFolderButton: some View {
+        Button("Thêm thư mục vào workspace…") { model.addFoldersToWorkspace(of: project) }
+    }
+
     @ViewBuilder
     private func menu(for row: ProjectTreeRow) -> some View {
         let node = row.node
@@ -165,6 +228,13 @@ struct ProjectSidebar: View {
         }
         Button("File mới") { create(isFolder: false, in: parent) }
         Button("Thư mục mới") { create(isFolder: true, in: parent) }
+        Divider()
+        addFolderButton
+        if row.isRoot {
+            // A workspace keeps at least one folder.
+            Button("Gỡ thư mục khỏi workspace") { model.removeFromWorkspace(node.path, of: project) }
+                .disabled(model.folders(of: project).count < 2)
+        }
         Divider()
         if !row.isRoot {
             Button("Đổi tên") { model.beginRename(node) }

@@ -1,0 +1,564 @@
+import AppKit
+import MacPulseCore
+import SwiftUI
+
+/// The left column's Source Control view: commit box, changed files and history.
+struct SourceControlSidebar: View {
+    let model: ProjectsViewModel
+    let project: DevProject
+    @FocusState private var isEditingMessage: Bool
+
+    private var git: SourceControlModel { model.git }
+
+    var body: some View {
+        if let repository = git.repository {
+            VStack(spacing: 0) {
+                if git.repositories.count > 1 { repositoryPicker(repository) }
+                header(repository)
+                status(repository.root)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        commitArea(repository)
+                        changes(repository)
+                        history(repository)
+                    }
+                    .padding(.bottom, 24)
+                }
+            }
+        } else if !git.isLoaded {
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(spacing: 0) {
+                if let folder = git.folders.first { status(folder) }
+                ProjectsEmptyState(
+                    icon: "arrow.triangle.branch",
+                    title: "Chưa có Git",
+                    message: "Dự án này chưa nằm trong repository nào.",
+                    actionTitle: git.folders.isEmpty ? nil : "Khởi tạo repository",
+                    action: { git.folders.first.map(git.initialize) }
+                )
+            }
+        }
+    }
+
+    // MARK: - Header
+
+    private func repositoryPicker(_ repository: GitSnapshot) -> some View {
+        Picker("Repository", selection: Binding(
+            get: { repository.root },
+            set: { git.selectedRoot = $0 }
+        )) {
+            ForEach(git.repositories, id: \.root) { item in
+                let count = item.state.changeCount
+                Text(name(of: item) + (count > 0 ? " (\(count))" : "")).tag(item.root)
+            }
+        }
+        .labelsHidden()
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+    }
+
+    private func name(of repository: GitSnapshot) -> String {
+        URL(fileURLWithPath: repository.root).lastPathComponent
+    }
+
+    private func header(_ repository: GitSnapshot) -> some View {
+        let root = repository.root
+        let isBusy = git.isBusy(root)
+
+        return HStack(spacing: 4) {
+            branchMenu(repository)
+            Spacer(minLength: 4)
+            Group {
+                IconButton(title: "Fetch", icon: "arrow.clockwise", weight: .regular, side: 22) {
+                    git.fetch(root)
+                }
+                IconButton(
+                    title: repository.state.behind > 0 ? "Pull \(repository.state.behind) commit" : "Pull",
+                    icon: "arrow.down", weight: .regular, side: 22
+                ) { git.pull(root) }
+                    .disabled(repository.state.upstream == nil)
+                IconButton(
+                    title: repository.state.ahead > 0 ? "Push \(repository.state.ahead) commit" : "Push",
+                    icon: "arrow.up", weight: .regular, side: 22
+                ) { git.push(repository) }
+                    .disabled(repository.state.head == nil)
+            }
+            .disabled(isBusy)
+            moreMenu(repository)
+                .disabled(isBusy)
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+    }
+
+    private func branchMenu(_ repository: GitSnapshot) -> some View {
+        let state = repository.state
+        let current = state.branch ?? state.head.map { String($0.prefix(8)) } ?? "?"
+
+        return Menu {
+            Button("Tạo nhánh mới…") { git.createBranch(in: repository) }
+                .disabled(state.head == nil)
+            Section("Nhánh trên máy") {
+                ForEach(repository.localBranches, id: \.self) { branch in
+                    Toggle(branch, isOn: Binding(
+                        get: { branch == state.branch },
+                        set: { _ in if branch != state.branch { git.switchBranch(branch, in: repository.root) } }
+                    ))
+                }
+            }
+            if !repository.remoteBranches.isEmpty {
+                Menu("Nhánh trên remote") {
+                    ForEach(repository.remoteBranches, id: \.self) { branch in
+                        Button(branch) { git.checkoutRemoteBranch(branch, in: repository) }
+                    }
+                }
+            }
+            let others = (repository.localBranches + repository.remoteBranches).filter { $0 != state.branch }
+            if !others.isEmpty {
+                Menu("Merge vào \(current)") {
+                    ForEach(others, id: \.self) { branch in
+                        Button(branch) { git.merge(branch, into: repository) }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.triangle.branch")
+                // One text: a menu label shows no more than that.
+                Text(current
+                    + (state.behind > 0 ? "  ↓\(state.behind)" : "")
+                    + (state.ahead > 0 ? "  ↑\(state.ahead)" : ""))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .font(.system(size: 11.5, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize(horizontal: false, vertical: true)
+        .disabled(git.isBusy(repository.root))
+        .tooltip(state.upstream.map { "\(current) → \($0)" } ?? "\(current) (chưa có upstream)")
+    }
+
+    private func moreMenu(_ repository: GitSnapshot) -> some View {
+        let root = repository.root
+        let state = repository.state
+
+        return Menu {
+            Button("Pull (rebase)") { git.pull(root, rebase: true) }
+                .disabled(state.upstream == nil)
+            Button("Đồng bộ (pull rồi push)") { git.sync(root) }
+                .disabled(state.upstream == nil)
+            if repository.remotes.count > 1 {
+                Menu("Push lên remote và đặt làm upstream") {
+                    ForEach(repository.remotes, id: \.self) { remote in
+                        Button(remote) { git.push(repository, to: remote) }
+                    }
+                }
+                .disabled(state.head == nil)
+            }
+            Button("Force push…") { git.forcePush(root) }
+                .disabled(state.upstream == nil)
+            Divider()
+            Button("Stage tất cả") { git.stage(state.unstaged + state.conflicts, in: root) }
+                .disabled(state.unstaged.isEmpty)
+            Button("Bỏ stage tất cả") { git.unstage(state.staged, in: repository) }
+                .disabled(state.staged.isEmpty)
+            Button("Bỏ tất cả thay đổi…") { git.discard(state.unstaged, in: root) }
+                .disabled(state.unstaged.isEmpty)
+            Divider()
+            Button("Stash tất cả") { git.stash(root) }
+                .disabled(state.head == nil || state.changeCount == 0)
+            Button("Lấy lại stash gần nhất") { git.popStash(root) }
+                .disabled(state.stashCount == 0)
+            Divider()
+            Button("Hoàn tác commit cuối…") { git.undoLastCommit(repository) }
+                .disabled(repository.history.count < 2)
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 22)
+        .accessibilityLabel("Thao tác git khác")
+    }
+
+    /// What is running, or why the last command failed.
+    @ViewBuilder
+    private func status(_ root: String) -> some View {
+        if let label = git.busy[root] {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(label)
+                Spacer()
+                Button("Hủy") { git.cancel(root) }
+                    .controlSize(.small)
+            }
+            .font(.system(size: 11.5))
+            .foregroundStyle(Theme.secondaryText)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
+        } else if let error = git.errors[root] {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle")
+                ScrollView {
+                    Text(error)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 110)
+                .fixedSize(horizontal: false, vertical: true)
+                IconButton(title: "Đóng", icon: "xmark", iconSize: 9, side: 18) {
+                    git.dismissError(root)
+                }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(Theme.yellow)
+            .padding(8)
+            .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
+        }
+    }
+
+    // MARK: - Commit
+
+    @ViewBuilder
+    private func commitArea(_ repository: GitSnapshot) -> some View {
+        let root = repository.root
+        let state = repository.state
+
+        VStack(alignment: .leading, spacing: 6) {
+            if let operation = repository.operation {
+                HStack(spacing: 6) {
+                    Text("Đang \(operation.rawValue) dở")
+                        .foregroundStyle(Theme.yellow)
+                    Spacer()
+                    if operation != .merge {
+                        Button("Tiếp tục") { git.continueOperation(operation, in: root) }
+                            .disabled(!state.conflicts.isEmpty || git.isBusy(root))
+                    }
+                    Button("Hủy \(operation.rawValue)") { git.abort(operation, in: root) }
+                        .disabled(git.isBusy(root))
+                }
+                .controlSize(.small)
+                .font(.system(size: 11.5))
+            }
+
+            TextField(
+                "Nội dung commit (⌘↩ để commit)",
+                text: Binding(get: { git.messages[root] ?? "" }, set: { git.messages[root] = $0 }),
+                axis: .vertical
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 12))
+            .lineLimit(2...8)
+            .padding(7)
+            .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6)
+                .stroke(isEditingMessage ? Theme.selection : Theme.cardBorder))
+            .focused($isEditingMessage)
+            .onKeyPress(keys: [.return]) { press in
+                guard press.modifiers.contains(.command) else { return .ignored }
+                git.commit(repository)
+                return .handled
+            }
+
+            HStack(spacing: 4) {
+                Button {
+                    git.commit(repository)
+                } label: {
+                    Label(git.amends.contains(root) ? "Sửa commit cuối" : "Commit", systemImage: "checkmark")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!git.canCommit(repository))
+
+                Menu {
+                    Button("Commit và push") { git.commit(repository, then: .push) }
+                        .disabled(!git.canCommit(repository))
+                    Button("Commit và đồng bộ") { git.commit(repository, then: .sync) }
+                        .disabled(!git.canCommit(repository))
+                    Divider()
+                    Toggle("Sửa commit cuối (amend)", isOn: Binding(
+                        get: { git.amends.contains(root) },
+                        set: { if $0 { git.amends.insert(root) } else { git.amends.remove(root) } }
+                    ))
+                    .disabled(state.head == nil)
+                } label: {
+                    EmptyView()
+                }
+                .menuStyle(.borderlessButton)
+                .frame(width: 18)
+                .accessibilityLabel("Kiểu commit khác")
+            }
+
+            remoteButton(repository)
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+    }
+
+    /// The next step once there is nothing to commit, as VS Code offers it.
+    @ViewBuilder
+    private func remoteButton(_ repository: GitSnapshot) -> some View {
+        let state = repository.state
+        if state.changeCount == 0, repository.operation == nil, state.head != nil, state.branch != nil {
+            if state.upstream == nil, !repository.remotes.isEmpty {
+                wideButton("Publish nhánh", icon: "icloud.and.arrow.up", root: repository.root) {
+                    git.push(repository)
+                }
+            } else if state.ahead > 0 || state.behind > 0 {
+                wideButton("Đồng bộ ↓\(state.behind) ↑\(state.ahead)", icon: "arrow.triangle.2.circlepath",
+                           root: repository.root) {
+                    git.sync(repository.root)
+                }
+            }
+        }
+    }
+
+    private func wideButton(
+        _ title: String, icon: String, root: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon).frame(maxWidth: .infinity)
+        }
+        .disabled(git.isBusy(root))
+    }
+
+    // MARK: - Changes
+
+    @ViewBuilder
+    private func changes(_ repository: GitSnapshot) -> some View {
+        let root = repository.root
+        let state = repository.state
+
+        if !state.conflicts.isEmpty {
+            section("Xung đột", count: state.conflicts.count) {
+                rowButton("Đánh dấu tất cả đã sửa", icon: "plus") { git.stage(state.conflicts, in: root) }
+            }
+            ForEach(state.conflicts) { row($0, in: repository) }
+        }
+        if !state.staged.isEmpty {
+            section("Đã stage", count: state.staged.count) {
+                rowButton("Bỏ stage tất cả", icon: "minus") { git.unstage(state.staged, in: repository) }
+            }
+            ForEach(state.staged) { row($0, in: repository) }
+        }
+        section("Thay đổi", count: state.unstaged.count) {
+            if !state.unstaged.isEmpty {
+                rowButton("Bỏ tất cả thay đổi", icon: "arrow.uturn.backward") {
+                    git.discard(state.unstaged, in: root)
+                }
+                rowButton("Stage tất cả", icon: "plus") { git.stage(state.unstaged, in: root) }
+            }
+        }
+        ForEach(state.unstaged) { row($0, in: repository) }
+        if state.changeCount == 0 {
+            note("Không có thay đổi.")
+        } else if state.isTruncated {
+            note("Chỉ hiển thị \(GitWorkingState.maxChanges) file đầu tiên.")
+        }
+    }
+
+    private func section(_ title: String, count: Int, @ViewBuilder actions: () -> some View) -> some View {
+        HStack(spacing: 2) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+            Text("\(count)")
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .padding(.horizontal, 5)
+                .background(Theme.cardBackgroundStrong, in: Capsule())
+                .padding(.leading, 4)
+            Spacer()
+            actions()
+        }
+        .foregroundStyle(Theme.secondaryText)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+    }
+
+    private func rowButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        IconButton(title: title, icon: icon, iconSize: 10.5, side: 20, action: action)
+            .disabled(git.repository.map { git.isBusy($0.root) } ?? false)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(Theme.tertiaryText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 3)
+    }
+
+    private func row(_ change: GitChange, in repository: GitSnapshot) -> some View {
+        let root = repository.root
+        return GitChangeRow(
+            change: change,
+            isSelected: git.selection == GitDiffSelection(root: root, change: change),
+            isBusy: git.isBusy(root),
+            onSelect: { git.showDiff(change, in: root) },
+            onOpen: { model.openFile(root + "/" + change.path) },
+            onStage: { git.stage([change], in: root) },
+            onUnstage: { git.unstage([change], in: repository) },
+            onDiscard: { git.discard([change], in: root) }
+        )
+    }
+
+    // MARK: - History
+
+    @ViewBuilder
+    private func history(_ repository: GitSnapshot) -> some View {
+        Button {
+            git.showsHistory.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: git.showsHistory ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 10)
+                Text("Lịch sử")
+                    .font(.system(size: 11, weight: .semibold))
+                Spacer()
+            }
+            .foregroundStyle(Theme.secondaryText)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 6)
+
+        if git.showsHistory {
+            ForEach(repository.history) { commit in
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(commit.subject).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if commit.isUnpushed {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Theme.iconBlue)
+                                .accessibilityLabel("Chưa push")
+                        }
+                    }
+                    .font(.system(size: 12))
+                    Text("\(commit.id.prefix(7)) · \(commit.author) · \(commit.relativeDate)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.tertiaryText)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+                .help(commit.subject)
+                .contextMenu {
+                    Button("Sao chép mã commit") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(commit.id, forType: .string)
+                    }
+                }
+            }
+            if repository.history.isEmpty { note("Chưa có commit nào.") }
+        }
+    }
+}
+
+extension GitChange {
+    var color: Color {
+        switch kind {
+        case .added, .untracked: Theme.green
+        case .deleted, .conflicted: Theme.red
+        case .renamed, .copied: Theme.iconBlue
+        case .modified, .typeChanged: Theme.yellow
+        }
+    }
+}
+
+private struct GitChangeRow: View {
+    let change: GitChange
+    let isSelected: Bool
+    let isBusy: Bool
+    let onSelect: () -> Void
+    let onOpen: () -> Void
+    let onStage: () -> Void
+    let onUnstage: () -> Void
+    let onDiscard: () -> Void
+    @State private var isHovered = false
+
+    private var url: URL { URL(fileURLWithPath: change.path) }
+
+    private var folder: String {
+        change.path.contains("/") ? String(change.path[..<change.path.lastIndex(of: "/")!]) : ""
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            FileIcon(name: url.lastPathComponent)
+            Text(url.lastPathComponent)
+                .font(.system(size: 12.5))
+                .strikethrough(change.kind == .deleted)
+                .lineLimit(1)
+                .layoutPriority(1)
+            Text(folder)
+                .font(.system(size: 10.5))
+                .foregroundStyle(Theme.tertiaryText)
+                .lineLimit(1)
+                .truncationMode(.head)
+            Spacer(minLength: 0)
+            if isHovered {
+                actions.disabled(isBusy)
+            }
+            Text(change.letter)
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(change.color)
+                .frame(width: 12)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .frame(height: 22)
+        .background(isSelected ? Color.white.opacity(0.12) : isHovered ? Theme.cardBackgroundStrong : .clear)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+        .onHover { isHovered = $0 }
+        .help(change.originalPath.map { "\($0) → \(change.path)" } ?? change.path)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default, onSelect)
+        .contextMenu {
+            Button("Xem thay đổi", action: onSelect)
+            Button("Mở file", action: onOpen).disabled(change.kind == .deleted)
+            Divider()
+            switch change.area {
+            case .staged:
+                Button("Bỏ stage", action: onUnstage)
+            case .unstaged:
+                Button("Stage", action: onStage)
+                Button("Bỏ thay đổi…", action: onDiscard)
+            case .conflict:
+                Button("Đánh dấu đã sửa (stage)", action: onStage)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if change.kind != .deleted {
+            button("Mở file", "doc.text", onOpen)
+        }
+        switch change.area {
+        case .staged:
+            button("Bỏ stage", "minus", onUnstage)
+        case .unstaged:
+            button("Bỏ thay đổi", "arrow.uturn.backward", onDiscard)
+            button("Stage", "plus", onStage)
+        case .conflict:
+            button("Đánh dấu đã sửa", "plus", onStage)
+        }
+    }
+
+    private func button(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+        IconButton(title: title, icon: icon, iconSize: 10.5, side: 20, action: action)
+    }
+}

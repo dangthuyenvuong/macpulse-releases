@@ -5,6 +5,8 @@ import Foundation
 public struct DevProject: Codable, Identifiable, Hashable, Sendable {
     public let id: UUID
     public let path: String
+    /// The Claude Code project folder whose chats are shown here.
+    public var claudeProject: String?
 
     public init(id: UUID = UUID(), path: String) {
         self.id = id
@@ -45,6 +47,19 @@ public struct DevProjectList: Codable, Equatable, Sendable {
         let project = DevProject(path: path)
         projects.append(project)
         selectedID = project.id
+    }
+
+    /// Points an entry at another path, keeping its identity and what is open in it.
+    public mutating func move(_ id: UUID, to url: URL) {
+        guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        var moved = DevProject(id: id, path: url.standardizedFileURL.path)
+        moved.claudeProject = projects[index].claudeProject
+        projects[index] = moved
+    }
+
+    public mutating func setClaudeProject(_ path: String?, for id: UUID) {
+        guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        projects[index].claudeProject = path
     }
 
     /// Removes the entry only. Selection moves to the neighbouring tab.

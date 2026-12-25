@@ -1,5 +1,5 @@
 import Foundation
-import MacPulseCore
+@testable import MacPulseCore
 import Testing
 
 /// Runs a real host on a temporary socket with real processes.
@@ -68,5 +68,38 @@ struct TerminalHostTests {
         second.close(id)
         #expect(await wait { kill(pid, 0) != 0 })
         second.disconnect()
+    }
+
+    @Test func theRunningProgramNamesTheTerminal() async throws {
+        let path = "/tmp/mp-test-\(UUID().uuidString.prefix(8)).sock"
+        let server = TerminalHostServer(path: path) {}
+        #expect(server.start())
+        defer {
+            server.stop()
+            try? FileManager.default.removeItem(atPath: path + ".lock")
+        }
+        let id = UUID()
+        let client = try #require(TerminalHostClient(path: path))
+        client.create(TerminalSpec(
+            id: id, metadata: TerminalMetadata(projectID: UUID(), number: 1),
+            executable: "/bin/bash", arguments: ["bash", "--norc", "--noprofile", "-i"],
+            environment: [:], directory: "/tmp", columns: 80, rows: 24
+        ))
+        let pid = try #require(try client.list().first?.pid)
+        client.start { _ in }
+        client.input(id, Data("sleep 3\n".utf8))
+        #expect(await wait { ForegroundProgram.name(ofShell: pid) == "sleep" })
+        #expect(await wait { ForegroundProgram.name(ofShell: pid) == nil })
+        client.close(id)
+        #expect(await wait { kill(pid, 0) != 0 })
+        client.disconnect()
+    }
+
+    @Test func namesRuntimesByTheirScriptWithoutOtherArguments() {
+        #expect(ForegroundProgram.name(arguments: ["/usr/bin/python3", "-u", "app/manage.py", "--key=1"]) == "python3 manage.py")
+        #expect(ForegroundProgram.name(arguments: ["npm run dev", ""]) == "npm run dev")
+        #expect(ForegroundProgram.name(arguments: ["mysql", "-psecret"]) == "mysql")
+        #expect(ForegroundProgram.name(arguments: ["node", "-e", "token()"]) == "node")
+        #expect(ForegroundProgram.name(arguments: []) == nil)
     }
 }

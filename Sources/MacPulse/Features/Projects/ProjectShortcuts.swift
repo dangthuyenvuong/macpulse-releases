@@ -107,11 +107,18 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
                 return toggleTerminal(region)
             case ([.command, .shift], "e"):
                 model.isSidebarVisible = true
+                model.showsClaude = false
                 DispatchQueue.main.async { [model] in model.focusExplorer() }
+                return true
+            case ([.control, .shift], "g"):
+                model.isSidebarVisible = true
+                model.sidebarMode = .sourceControl
                 return true
             case (.command, "w"):
                 if region == .terminal {
                     model.requestCloseActiveTerminal()
+                } else if model.git.selection != nil {
+                    model.git.closeDiff()
                 } else if let path = model.selectedFile {
                     model.requestCloseTab(path)
                 } else {
@@ -204,6 +211,8 @@ struct ShortcutsSheet: View {
             ("⌘J hoặc ⌃`", "Ẩn/hiện terminal"),
             ("⌃⇧`", "Terminal mới"),
             ("⇧⌘E", "Chuyển focus sang cây thư mục"),
+            ("⌃⇧G", "Mở Source Control"),
+            ("⌘↩", "Commit (khi đang gõ nội dung commit)"),
             ("⌘S", "Lưu file"),
             ("⌘W", "Đóng tab file, hoặc terminal đang focus"),
             ("⇧⌘[  ⇧⌘]", "Tab trước / sau (file hoặc terminal đang focus)"),

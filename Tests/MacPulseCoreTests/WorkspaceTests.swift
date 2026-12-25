@@ -129,3 +129,86 @@ struct TaskTerminalGroupingTests {
         #expect(clusters.map { $0.map(\.0) } == [["a", "c"], ["b"], ["d"]])
     }
 }
+
+@Suite("Editing a VS Code workspace")
+struct VSCodeWorkspaceEditingTests {
+    private let original = """
+    {
+      // keep me
+      "settings": { "folders": [], "a": "[/*" },
+      "folders": [
+        { "path": "api" }, // the server
+        { "path": "web", "name": "Frontend" }
+      ],
+      "tasks": { "version": "2.0.0" }
+    }
+    """
+
+    private func workspace(_ text: String) throws -> (root: URL, file: URL) {
+        let root = try makeFolder()
+        let file = root.appendingPathComponent("shop.code-workspace")
+        try write(text, to: file)
+        return (root, file)
+    }
+
+    private func names(_ file: URL) throws -> [String] {
+        try VSCodeWorkspace.folders(at: file.path).map(\.name)
+    }
+
+    @Test("Adds relative to the file, once, and leaves the rest as written")
+    func add() throws {
+        let (root, file) = try workspace(original)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mobile = root.appendingPathComponent("mobile").path
+        try VSCodeWorkspace.add([mobile, root.appendingPathComponent("api").path, mobile], toFileAt: file.path)
+
+        let text = try String(contentsOf: file, encoding: .utf8)
+        #expect(text == original.replacingOccurrences(
+            of: "\"Frontend\" }", with: "\"Frontend\" },\n    { \"path\": \"mobile\" }"
+        ))
+        #expect(try names(file) == ["api", "Frontend", "mobile"])
+    }
+
+    @Test("Removes the first, middle or last folder and keeps comments")
+    func remove() throws {
+        for folder in ["api", "web", "mobile"] {
+            let (root, file) = try workspace(original)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try VSCodeWorkspace.add([root.appendingPathComponent("mobile").path], toFileAt: file.path)
+            try VSCodeWorkspace.remove(root.appendingPathComponent(folder).path, fromFileAt: file.path)
+
+            let expected = ["api": ["Frontend", "mobile"], "web": ["api", "mobile"], "mobile": ["api", "Frontend"]]
+            #expect(try names(file) == expected[folder])
+            let text = try String(contentsOf: file, encoding: .utf8)
+            #expect(text.contains("// keep me") && text.contains("// the server") && text.contains("\"version\""))
+        }
+    }
+
+    @Test("Keeps the last folder, and handles trailing commas and empty lists")
+    func edges() throws {
+        let (root, file) = try workspace(#"{ "folders": [ { "path": "a" }, ] }"#)
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(throws: VSCodeWorkspaceError.noFolders) {
+            try VSCodeWorkspace.remove(root.appendingPathComponent("a").path, fromFileAt: file.path)
+        }
+        try VSCodeWorkspace.add([root.appendingPathComponent("b").path], toFileAt: file.path)
+        #expect(try names(file) == ["a", "b"])
+
+        try write(#"{ "folders": [] }"#, to: file)
+        try VSCodeWorkspace.add([root.appendingPathComponent("c").path], toFileAt: file.path)
+        #expect(try names(file) == ["c"])
+    }
+
+    @Test("Creates a workspace with paths VS Code understands")
+    func create() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("ws/new.code-workspace")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let folders = [root.appendingPathComponent("api").path, file.deletingLastPathComponent().path]
+        try VSCodeWorkspace.create(at: file.path, folders: folders)
+
+        #expect(try VSCodeWorkspace.folders(at: file.path).map(\.path) == folders)
+        #expect(try String(contentsOf: file, encoding: .utf8).contains("\"../api\""))
+    }
+}

@@ -96,6 +96,8 @@ private struct TerminalPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            nameBar
+
             TerminalHost(model: model, project: project, session: session, isActive: isActive)
                 .id(session.id)
                 .padding(.leading, 10)
@@ -115,6 +117,26 @@ private struct TerminalPane: View {
                 .fill(isActive && isSplit ? Theme.selection : .clear)
                 .frame(height: 2)
         }
+    }
+
+    /// Says which terminal this is without looking it up in the list.
+    private var nameBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: TaskIcon.symbol(session.icon))
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(TaskIcon.color(session.color))
+            Text(session.isExited ? "\(session.title) (đã thoát)" : session.title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(isActive ? Color.white : Theme.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 24)
+        .contentShape(Rectangle())
+        .onTapGesture { session.view.window?.makeFirstResponder(session.view) }
+        .help(session.title)
     }
 }
 

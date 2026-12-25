@@ -12,10 +12,15 @@ final class TerminalSession: Identifiable {
     let id: UUID
     /// The name the user gave it, if any.
     private(set) var customName: String?
+    /// The Claude Code chat opened here, and when.
+    var claudeSessionID: String?
+    @ObservationIgnored var claudeStartedAt = Date.distantPast
     /// Whether its tab is showing the name field.
     var isRenaming = false
     /// Whether a command is running, as of the last check.
     private(set) var isRunning = false
+    /// The program a plain terminal is showing, as of the last check.
+    private(set) var program: String?
     /// Orders and tells apart terminals; not part of the name.
     let number: Int
     private(set) var icon: String?
@@ -148,12 +153,15 @@ final class TerminalSession: Identifiable {
         group = appearance.group
     }
 
-    var title: String { customName ?? taskName ?? shellName }
+    var title: String { customName ?? defaultTitle }
+
+    /// A task keeps its name; a plain terminal takes the running program's.
+    private var defaultTitle: String { taskName ?? program ?? shellName }
 
     /// An empty name goes back to the default one.
     func rename(_ name: String) {
         let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
-        customName = name.isEmpty || name == (taskName ?? shellName) ? nil : name
+        customName = name.isEmpty || name == defaultTitle ? nil : name
     }
 
     /// Empties the screen and scrollback, and what the host would replay.
@@ -182,6 +190,12 @@ final class TerminalSession: Identifiable {
     func failed(_ reason: String) {
         view.feed(text: "\r\nKhông mở được terminal: \(reason)\r\n")
         isExited = true
+    }
+
+    /// Types a command into a plain terminal.
+    func type(_ command: String) {
+        view.markUsed()
+        view.send(txt: command + "\n")
     }
 
     /// Typed into the shell, which stays open once the command ends.
@@ -245,6 +259,8 @@ final class TerminalSession: Identifiable {
     func refreshRunning() {
         let running = hasRunningCommand
         if running != isRunning { isRunning = running }
+        let program = running && taskName == nil ? ForegroundProgram.name(ofShell: shellPid) : nil
+        if program != self.program { self.program = program }
     }
 
     /// Ends the shell. Quitting the app does not.

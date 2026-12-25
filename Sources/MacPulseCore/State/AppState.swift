@@ -78,6 +78,8 @@ public struct AppState: Codable, Equatable, Sendable {
         public var showsPanel: Bool?
         /// Names of running terminals, keyed by their UUID string.
         public var names: [String: String]?
+        /// The Claude Code chat each running terminal resumed, keyed like `names`.
+        public var claudeSessions: [String: String]?
 
         public init(sessions: [Terminal], activeIndex: Int?, isVisible: Bool, nextNumber: Int) {
             self.sessions = sessions
@@ -108,6 +110,8 @@ public struct AppState: Codable, Equatable, Sendable {
         public var terminals: Terminals?
         /// Keyed by file path. Optional so that older state still loads.
         public var drafts: [String: Draft]?
+        /// Unfinished commit messages, keyed by repository root.
+        public var commitMessages: [String: String]?
 
         public init() {}
     }

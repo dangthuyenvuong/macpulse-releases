@@ -84,6 +84,15 @@ enum TerminalConfirmation {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
+    static func resumeActiveChat(_ title: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Chat này vừa hoạt động"
+        alert.informativeText = "“\(title)” có thể đang mở ở nơi khác. Mở cùng lúc hai nơi dễ làm lẫn nội dung chat."
+        alert.addButton(withTitle: "Hủy")
+        alert.addButton(withTitle: "Vẫn mở")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     static func cannotRun(_ name: String, reason: String) {
         let alert = NSAlert()
         alert.messageText = "Không chạy được “\(name)”"

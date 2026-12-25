@@ -33,8 +33,14 @@ struct ProjectsView: View {
                                 .frame(width: min(sidebarWidth, maximum))
                             ResizeHandle(kind: .width, size: $sidebarWidth, range: 180...maximum)
                         }
-                        editorColumn(project)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Group {
+                            if model.docksClaude, model.showsClaude, model.isSidebarVisible, project.claudeProject != nil {
+                                ClaudeDockPanel { model.docksClaude = false }
+                            } else {
+                                editorColumn(project)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
             } else {
@@ -161,7 +167,13 @@ struct ProjectsView: View {
             let maximum = max(100, proxy.size.height - 120)
 
             VStack(spacing: 0) {
-                viewer(project)
+                Group {
+                    if let selection = model.git.selection {
+                        GitDiffView(model: model, selection: selection)
+                    } else {
+                        viewer(project)
+                    }
+                }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if isVisible {
@@ -297,6 +309,23 @@ struct ProjectsView: View {
 
     private func applyDebugHooks() {
         #if DEBUG
+        if let view = ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_SIDEBAR"] {
+            model.sidebarMode = view == "git" ? .sourceControl : view == "claude" ? .claude : .explorer
+        }
+        if let path = ProcessInfo.processInfo.environment["MACPULSE_GIT_DIFF"] {
+            // After the repository has been read.
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                guard let repository = model.git.repository,
+                      let change = (repository.state.staged + repository.state.unstaged)
+                          .first(where: { $0.path == path })
+                else { return }
+                model.git.showDiff(change, in: repository.root)
+            }
+        }
+        if ProcessInfo.processInfo.environment["MACPULSE_CLAUDE_DOCK"] != nil {
+            model.docksClaude = true
+        }
         if let path = ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_SELECT"] {
             model.reveal(relativePath: path)
         }

@@ -57,6 +57,26 @@ final class ProjectsViewModel {
         didSet { UserDefaults.standard.set(isSidebarVisible, forKey: "projects.sidebarVisible") }
     }
     var isShowingShortcuts = false
+    /// Which view the left column shows.
+    var sidebarMode = ProjectsViewModel.savedSidebarMode() {
+        didSet {
+            UserDefaults.standard.set(sidebarMode.rawValue, forKey: "projects.sidebarMode")
+            if sidebarMode != .sourceControl { git.closeDiff() }
+        }
+    }
+    var showsClaude: Bool {
+        get { sidebarMode == .claude }
+        set { sidebarMode = newValue ? .claude : .explorer }
+    }
+    let git = SourceControlModel()
+    /// Whether the Claude app's window is laid over the right-hand area.
+    var docksClaude = UserDefaults.standard.object(forKey: "projects.docksClaude") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(docksClaude, forKey: "projects.docksClaude")
+            if !docksClaude { ClaudeDock.shared.restore() }
+        }
+    }
+    @ObservationIgnored let claude = ProjectsViewModel.claudeCatalog()
     /// Markdown files switched from the preview to their source.
     private var markdownSourcePaths: Set<String> = []
 
@@ -108,9 +128,19 @@ final class ProjectsViewModel {
         if selectedProject == nil {
             list.selectedID = list.projects.first?.id
         }
+        git.onChange = { [weak self] in self?.refresh() }
         restore(AppStateController.shared.state.projects)
         attachTerminals(closingUnlisted: listIsLoaded)
         watchRunningCommands()
+    }
+
+    private static func savedSidebarMode() -> ProjectSidebarMode {
+        let defaults = UserDefaults.standard
+        if let mode = defaults.string(forKey: "projects.sidebarMode").flatMap(ProjectSidebarMode.init) {
+            return mode
+        }
+        // Saved by versions that had only two views.
+        return defaults.bool(forKey: "projects.showsClaude") ? .claude : .explorer
     }
 
     // MARK: - Restore
@@ -133,6 +163,7 @@ final class ProjectsViewModel {
             editors[project.id] = tabs
             selections[project.id] = state.selection
             pendingTerminals[project.id] = state.terminals
+            git.messages.merge(state.commitMessages ?? [:]) { current, _ in current }
         }
     }
 
@@ -172,6 +203,7 @@ final class ProjectsViewModel {
             for info in infos.sorted(by: { $0.metadata.number < $1.metadata.number }) {
                 let session = TerminalSession(attachingTo: info)
                 session.rename(saved?.names?[info.id.uuidString] ?? "")
+                session.claudeSessionID = saved?.claudeSessions?[info.id.uuidString]
                 watchClose(of: session, in: projectID)
                 state.sessions.append(session)
             }
@@ -201,6 +233,14 @@ final class ProjectsViewModel {
             state.terminals = terminalsByProject[project.id].map(snapshot)
                 ?? pendingTerminals[project.id]
             state.drafts = drafts(for: editors[project.id]?.paths ?? [])
+            // Repositories belong to the project whose folders hold them or sit in them.
+            let roots = folders(of: project).map(\.path)
+            let messages = git.messages.filter { repository, message in
+                !message.isEmpty && roots.contains {
+                    $0 == repository || $0.hasPrefix(repository + "/") || repository.hasPrefix($0 + "/")
+                }
+            }
+            if !messages.isEmpty { state.commitMessages = messages }
             result[project.id.uuidString] = state
         }
         return result
@@ -229,6 +269,9 @@ final class ProjectsViewModel {
         saved.showsPanel = terminals.isVisible && !live.isEmpty
         saved.names = Dictionary(uniqueKeysWithValues: live.compactMap { session in
             session.customName.map { (session.id.uuidString, $0) }
+        })
+        saved.claudeSessions = Dictionary(uniqueKeysWithValues: live.compactMap { session in
+            session.claudeSessionID.map { (session.id.uuidString, $0) }
         })
         return saved
     }
@@ -402,12 +445,153 @@ final class ProjectsViewModel {
         }
     }
 
+    // MARK: - Claude Code
+
+    static func claudeCatalog() -> ClaudeCatalog {
+        #if DEBUG
+        if let home = ProcessInfo.processInfo.environment["MACPULSE_CLAUDE_HOME"] {
+            let url = URL(fileURLWithPath: home)
+            return ClaudeCatalog(
+                transcripts: url.appendingPathComponent("projects"),
+                desktop: url.appendingPathComponent("desktop")
+            )
+        }
+        #endif
+        return .standard()
+    }
+
+    func setClaudeProject(_ path: String?, for id: UUID) {
+        list.setClaudeProject(path, for: id)
+        persist()
+    }
+
+    private func claudeTerminal(_ sessionID: String, in projectID: UUID) -> TerminalSession? {
+        terminals(for: projectID).sessions.first { $0.claudeSessionID == sessionID && !$0.isExited }
+    }
+
+    func isClaudeSessionOpen(_ sessionID: String, in projectID: UUID) -> Bool {
+        claudeTerminal(sessionID, in: projectID)?.isRunning == true
+    }
+
+    /// Brings up the Claude app on this chat, starting it if needed. Without the
+    /// app, the chat opens in a terminal.
+    func showInClaudeApp(_ chat: ClaudeSession, in project: DevProject) {
+        guard let url = chat.desktopURL,
+              NSWorkspace.shared.urlForApplication(toOpen: url) != nil,
+              NSWorkspace.shared.open(url)
+        else { return openClaudeSession(chat, in: project) }
+        if docksClaude { ClaudeDock.shared.placeWhenReady() }
+    }
+
+    /// A new chat in the Claude app, or in a terminal without the app.
+    func newClaudeChat(in project: DevProject) {
+        guard let path = project.claudeProject, isDirectory(path) else { return }
+        guard let url = ClaudeProject.newChatURL(folder: path),
+              NSWorkspace.shared.urlForApplication(toOpen: url) != nil,
+              NSWorkspace.shared.open(url)
+        else { return openClaudeSession(nil, in: project) }
+        if docksClaude { ClaudeDock.shared.placeWhenReady() }
+    }
+
+    /// Resumes a chat in its own terminal, or a new chat when none is given.
+    func openClaudeSession(_ chat: ClaudeSession?, in project: DevProject) {
+        // Set when the app itself was started from inside Claude Code.
+        let claude = "env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT claude"
+        guard let chat else {
+            guard let path = project.claudeProject, isDirectory(path) else { return }
+            newTerminal(in: project, directory: path)
+            terminals(for: project.id).active?.type(claude)
+            return
+        }
+        guard UUID(uuidString: chat.id) != nil, isDirectory(chat.directory) else { return }
+        let existing = claudeTerminal(chat.id, in: project.id)
+        if let existing, existing.hasRunningCommand || existing.claudeStartedAt.timeIntervalSinceNow > -5 {
+            showTerminal(existing.id, in: project.id)
+            return
+        }
+        // Two programs writing one chat would tangle it.
+        if existing == nil, chat.lastActivity.timeIntervalSinceNow > -60,
+           !TerminalConfirmation.resumeActiveChat(chat.title) {
+            return
+        }
+        if let existing { closeTerminal(existing.id, in: project.id) }
+        newTerminal(in: project, directory: chat.directory)
+        guard let session = terminals(for: project.id).active else { return }
+        session.claudeSessionID = chat.id
+        session.claudeStartedAt = Date()
+        session.rename(chat.title)
+        session.type("\(claude) --resume \(chat.id)")
+    }
+
+    // MARK: - Workspace folders
+
+    /// A project that is one folder becomes a workspace file the user saves.
+    func addFoldersToWorkspace(of project: DevProject) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.message = "Chọn thư mục để thêm vào workspace"
+        panel.prompt = "Thêm"
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        let added = panel.urls.map { $0.standardizedFileURL.path }
+
+        do {
+            if project.isWorkspace {
+                try VSCodeWorkspace.add(added, toFileAt: project.path)
+            } else {
+                guard let file = chooseWorkspaceFile(for: project) else { return }
+                try VSCodeWorkspace.create(at: file.path, folders: [project.path] + added)
+                list.move(project.id, to: file)
+                directoryErrors[project.path] = nil
+                folderCache[project.id] = nil
+                expanded[project.id, default: []].insert(project.path)
+                persist()
+            }
+            expanded[project.id, default: []].formUnion(added)
+        } catch {
+            errorMessage = "Không thêm được thư mục: \(error.localizedDescription)"
+        }
+        refresh()
+    }
+
+    private func chooseWorkspaceFile(for project: DevProject) -> URL? {
+        let panel = NSSavePanel()
+        panel.message = "Lưu workspace để mở nhiều thư mục cùng lúc"
+        panel.nameFieldStringValue = "\(project.name).\(VSCodeWorkspace.fileExtension)"
+        panel.directoryURL = URL(fileURLWithPath: project.path).deletingLastPathComponent()
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, var url = panel.url else { return nil }
+        if !VSCodeWorkspace.isWorkspaceFile(url.path) {
+            url.appendPathExtension(VSCodeWorkspace.fileExtension)
+        }
+        guard !list.projects.contains(where: { $0.path == url.standardizedFileURL.path }) else {
+            errorMessage = "Workspace này đã có trong danh sách dự án. Hãy chọn tên khác."
+            return nil
+        }
+        return url
+    }
+
+    /// Only the workspace file changes; the folder and its open files stay.
+    func removeFromWorkspace(_ folder: String, of project: DevProject) {
+        do {
+            try VSCodeWorkspace.remove(folder, fromFileAt: project.path)
+            expanded[project.id]?.remove(folder)
+            listings[folder] = nil
+        } catch {
+            errorMessage = "Không gỡ được thư mục: \(error.localizedDescription)"
+        }
+        refresh()
+    }
+
     // MARK: - Tree and file
 
     /// Re-reads what the current tab shows, so changes made by other tools appear.
     func refresh() {
         guard let project = selectedProject else {
             watch([])
+            git.load(folders: [])
             return
         }
         let folders: [WorkspaceFolder]
@@ -431,6 +615,7 @@ final class ProjectsViewModel {
         }
         loadActiveDocument()
         loadGitStatus()
+        git.load(folders: folders.map(\.path))
         let names = Dictionary(folders.map { ($0.name, $0.path) }) { first, _ in first }
         let configurations = Dictionary(uniqueKeysWithValues: folders.map {
             ($0.path, RunConfigurations.load(root: $0.path, folders: names))
@@ -739,6 +924,7 @@ final class ProjectsViewModel {
                 loadDirectory(node.path)
             }
         } else {
+            git.closeDiff()
             editors[id, default: EditorTabs()].open(node.path)
             if pinned { editors[id]?.pin(node.path) }
             loadActiveDocument()
@@ -746,6 +932,16 @@ final class ProjectsViewModel {
     }
 
     // MARK: - Editor tabs
+
+    /// Shows a file in the editor, from outside the file tree.
+    func openFile(_ path: String) {
+        guard let id = list.selectedID else { return }
+        git.closeDiff()
+        editors[id, default: EditorTabs()].open(path)
+        editors[id]?.pin(path)
+        selections[id] = path
+        loadActiveDocument()
+    }
 
     func selectTab(_ path: String) {
         guard let id = list.selectedID else { return }

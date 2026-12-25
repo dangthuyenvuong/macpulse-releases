@@ -14,16 +14,18 @@ public struct WorkspaceFolder: Hashable, Sendable {
 public enum VSCodeWorkspaceError: Error, LocalizedError, Equatable {
     case unreadable
     case noFolders
+    case tooManyFolders
 
     public var errorDescription: String? {
         switch self {
         case .unreadable: "Không đọc được file workspace."
         case .noFolders: "File workspace không có thư mục nào trên máy này."
+        case .tooManyFolders: "Workspace chỉ chứa được tối đa \(VSCodeWorkspace.maxFolders) thư mục."
         }
     }
 }
 
-/// Reads the folder list of a `.code-workspace` file. The file is never written.
+/// The folder list of a `.code-workspace` file.
 public enum VSCodeWorkspace {
     public static let fileExtension = "code-workspace"
     public static let maxFolders = 50
