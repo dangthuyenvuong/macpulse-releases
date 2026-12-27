@@ -104,7 +104,7 @@ struct ProjectSidebar: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
             if counts.busy > 0 {
-                CountBadge(count: counts.busy, color: Theme.chatBusy)
+                BusyBadge(count: counts.busy)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
         }

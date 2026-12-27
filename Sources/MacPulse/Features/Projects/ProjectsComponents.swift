@@ -38,7 +38,7 @@ struct ProjectTab: View {
                             .accessibilityLabel("\(runningCount) terminal đang chạy lệnh")
                     }
                     if chats.busy > 0 {
-                        CountBadge(count: chats.busy, color: Theme.chatBusy)
+                        BusyBadge(count: chats.busy)
                             .help("\(chats.busy) chat đang chạy")
                             .accessibilityLabel("\(chats.busy) chat đang chạy")
                     }
@@ -92,6 +92,78 @@ struct CountBadge: View {
             .padding(.horizontal, 3)
             .frame(minWidth: 13, minHeight: 13)
             .background(color, in: Capsule())
+    }
+}
+
+/// The count of chats being worked on, with an arc running around it.
+struct BusyBadge: View {
+    let count: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        CountBadge(count: count, color: Theme.chatBusy)
+            .overlay {
+                if !reduceMotion {
+                    BusyRing()
+                        .padding(-2.5)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+/// Drawn with Core Animation, so turning forever costs the app no redraws.
+private struct BusyRing: NSViewRepresentable {
+    func makeNSView(context: Context) -> RingView { RingView() }
+    func updateNSView(_ view: RingView, context: Context) {}
+
+    final class RingView: NSView {
+        private let ring = CAShapeLayer()
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            ring.fillColor = nil
+            ring.strokeColor = NSColor(Theme.chatBusy).cgColor
+            ring.lineWidth = 1.5
+            ring.lineCap = .round
+            layer?.addSublayer(ring)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            spin()
+        }
+
+        /// A layer drops its animations when it leaves the window.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { spin() }
+        }
+
+        /// The gap travels along the outline, a circle or a capsule alike.
+        private func spin() {
+            let rect = bounds.insetBy(dx: ring.lineWidth / 2, dy: ring.lineWidth / 2)
+            guard rect.width > 0, rect.height > 0 else { return }
+            let radius = min(rect.width, rect.height) / 2
+            let length = 2 * .pi * radius + 2 * abs(rect.width - rect.height)
+            ring.frame = bounds
+            ring.path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            ring.lineDashPattern = [NSNumber(value: length * 0.65), NSNumber(value: length * 0.35)]
+
+            let turn = CABasicAnimation(keyPath: "lineDashPhase")
+            turn.fromValue = 0
+            // Downwards on the right, which is clockwise on screen.
+            turn.toValue = length
+            turn.duration = 1
+            turn.repeatCount = .infinity
+            turn.isRemovedOnCompletion = false
+            ring.add(turn, forKey: "spin")
+        }
     }
 }
 
