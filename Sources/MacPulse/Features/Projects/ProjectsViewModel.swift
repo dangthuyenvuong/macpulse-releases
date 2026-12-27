@@ -697,6 +697,18 @@ final class ProjectsViewModel {
         persist()
     }
 
+    func isChatDone(_ chat: ChatSession) -> Bool {
+        list.isChatDone(chat.id, lastActivity: chat.lastActivity)
+    }
+
+    func toggleChatDone(_ chat: ChatSession) {
+        let done = !isChatDone(chat)
+        list.setChatDone(done, id: chat.id)
+        // Nothing left to read in a finished chat.
+        if done { markChatSeen(chat.id, app: chat.app) }
+        persist()
+    }
+
     func activeChat(_ app: ChatApp, of projectID: UUID) -> String? {
         list.activeChat(app: app, of: projectID)
     }

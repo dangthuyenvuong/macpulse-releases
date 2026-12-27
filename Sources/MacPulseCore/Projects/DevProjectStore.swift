@@ -47,6 +47,8 @@ public struct DevProjectList: Codable, Equatable, Sendable {
     public var chatSeen: [String: Date]?
     /// When that began to be noted; what finished earlier is not unread.
     public var chatSeenSince: Date?
+    /// When each chat was marked done here.
+    public var chatDone: [String: Date]?
 
     public init(projects: [DevProject] = [], selectedID: UUID? = nil) {
         self.projects = projects
@@ -107,6 +109,17 @@ public struct DevProjectList: Codable, Equatable, Sendable {
         var pins = chatPins ?? [:]
         pins[id] = pinned == appValue ? nil : pinned
         chatPins = pins.isEmpty ? nil : pins
+    }
+
+    /// A chat that went on after being marked done is open again.
+    public func isChatDone(_ id: String, lastActivity: Date) -> Bool {
+        chatDone?[id].map { lastActivity <= $0 } ?? false
+    }
+
+    public mutating func setChatDone(_ done: Bool, id: String, now: Date = Date()) {
+        var marks = chatDone ?? [:]
+        marks[id] = done ? now : nil
+        chatDone = marks.isEmpty ? nil : marks
     }
 
     public func isUnread(_ chat: ChatActivity, app: ChatApp, now: Date = Date()) -> Bool {

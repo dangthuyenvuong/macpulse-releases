@@ -22,6 +22,7 @@ struct ChatSidebar: View {
     @State private var clicked: (id: String, date: Date)?
     @State private var search = ""
     @State private var showsArchived = false
+    @State private var showsDone = false
     /// Raised to read the chats again.
     let reload: Int
 
@@ -154,11 +155,23 @@ struct ChatSidebar: View {
         model.setActiveChat(open.id, app: app, of: loaded)
     }
 
+    private var listed: [ChatSession] {
+        (sessions ?? []).filter { showsArchived || !$0.isArchived }
+    }
+
+    /// What is still being worked on; searching reaches done chats too.
     private var shown: [ChatSession] {
-        (sessions ?? []).filter {
-            (showsArchived || !$0.isArchived)
-                && (search.isEmpty || $0.title.localizedStandardContains(search))
+        listed.filter {
+            search.isEmpty ? !isDone($0) : $0.title.localizedStandardContains(search)
         }
+    }
+
+    private var done: [ChatSession] {
+        search.isEmpty ? listed.filter(isDone) : []
+    }
+
+    private func isDone(_ session: ChatSession) -> Bool {
+        !busy.contains(session.id) && model.isChatDone(session)
     }
 
     @ViewBuilder
@@ -170,32 +183,19 @@ struct ChatSidebar: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(shown) { session in
-                        ChatSessionRow(
-                            session: session,
-                            isActive: model.activeChat(app, of: project.id) == session.id,
-                            isOpen: model.isClaudeSessionOpen(session.id, in: project.id),
-                            isBusy: busy.contains(session.id),
-                            isUnread: !busy.contains(session.id) && model.isUnread(session.id, app: app),
-                            exists: FileManager.default.fileExists(atPath: session.directory)
-                        ) {
-                            clicked = (session.id, Date())
-                            noteOpenChat()
-                            model.showInApp(session, in: project)
-                        } onPin: {
-                            model.toggleChatPin(session)
-                            Task {
-                                guard let path = chatProject else { return }
-                                let chats = await model.loadChats(app, of: path)
-                                if path == self.chatProject { sessions = chats }
-                            }
-                        }
-                    }
+                    ForEach(shown) { row($0) }
                     if shown.isEmpty {
-                        Text(search.isEmpty ? "Chưa có chat nào." : "Không tìm thấy chat.")
+                        Text(!search.isEmpty ? "Không tìm thấy chat."
+                            : done.isEmpty ? "Chưa có chat nào." : "Không còn chat nào đang dở.")
                             .font(.system(size: 11))
                             .foregroundStyle(Theme.tertiaryText)
                             .padding(12)
+                    }
+                    if !done.isEmpty {
+                        doneHeader
+                        if showsDone {
+                            ForEach(done) { row($0) }
+                        }
                     }
                     if sessions?.contains(where: \.isArchived) == true {
                         Toggle("Hiện chat đã lưu trữ", isOn: $showsArchived)
@@ -204,6 +204,49 @@ struct ChatSidebar: View {
                             .padding(10)
                     }
                 }
+            }
+        }
+    }
+
+    private var doneHeader: some View {
+        Button { showsDone.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: showsDone ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .frame(width: 14)
+                Text("Đã xong (\(done.count))")
+                    .font(.system(size: 11, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.secondaryText)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func row(_ session: ChatSession) -> some View {
+        ChatSessionRow(
+            session: session,
+            isActive: model.activeChat(app, of: project.id) == session.id,
+            isOpen: model.isClaudeSessionOpen(session.id, in: project.id),
+            isBusy: busy.contains(session.id),
+            isUnread: !busy.contains(session.id) && model.isUnread(session.id, app: app),
+            isDone: isDone(session),
+            exists: FileManager.default.fileExists(atPath: session.directory)
+        ) {
+            clicked = (session.id, Date())
+            noteOpenChat()
+            model.showInApp(session, in: project)
+        } onDone: {
+            model.toggleChatDone(session)
+        } onPin: {
+            model.toggleChatPin(session)
+            Task {
+                guard let path = chatProject else { return }
+                let chats = await model.loadChats(app, of: path)
+                if path == self.chatProject { sessions = chats }
             }
         }
     }
@@ -245,8 +288,11 @@ private struct ChatSessionRow: View {
     let isBusy: Bool
     /// Finished since it was last looked at.
     let isUnread: Bool
+    /// Marked as finished.
+    let isDone: Bool
     let exists: Bool
     let action: () -> Void
+    let onDone: () -> Void
     let onPin: () -> Void
     @State private var isHovered = false
 
@@ -271,6 +317,11 @@ private struct ChatSessionRow: View {
                 ZStack {
                     if isBusy {
                         WorkingSpinner(app: session.app)
+                    } else if isDone {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.green)
+                            .accessibilityLabel("Đã xong")
                     } else if session.isPinned {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 10))
@@ -280,7 +331,7 @@ private struct ChatSessionRow: View {
                 .frame(width: 14, height: 16)
                 Text(session.title)
                     .font(.system(size: 12, weight: isUnread ? .bold : .regular))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(isDone && !isActive ? Theme.secondaryText : .white)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if isUnread {
@@ -295,7 +346,7 @@ private struct ChatSessionRow: View {
                         .fill(Theme.green)
                         .frame(width: 6, height: 6)
                 }
-                // The pin button takes its place under the pointer.
+                // The buttons take its place under the pointer.
                 if !isHovered {
                     Text(Self.shortAge(of: session.lastActivity))
                         .font(.system(size: 10))
@@ -305,8 +356,8 @@ private struct ChatSessionRow: View {
                 }
             }
             .padding(.leading, 10)
-            // Room for the pin button.
-            .padding(.trailing, isHovered ? 34 : 10)
+            // Room for the buttons.
+            .padding(.trailing, isHovered ? 58 : 10)
             .padding(.vertical, 6)
             .background(isActive ? Theme.selection : isHovered ? Theme.cardBackgroundStrong : .clear)
             .contentShape(Rectangle())
@@ -316,11 +367,18 @@ private struct ChatSessionRow: View {
         .opacity(exists ? 1 : 0.45)
         .overlay(alignment: .trailing) {
             if isHovered {
-                IconButton(
-                    title: session.isPinned ? "Bỏ ghim" : "Ghim",
-                    icon: session.isPinned ? "pin.slash" : "pin",
-                    weight: .regular, side: 22, action: onPin
-                )
+                HStack(spacing: 2) {
+                    IconButton(
+                        title: isDone ? "Mở lại" : "Đánh dấu xong",
+                        icon: isDone ? "arrow.uturn.backward" : "checkmark",
+                        weight: .regular, side: 22, action: onDone
+                    )
+                    IconButton(
+                        title: session.isPinned ? "Bỏ ghim" : "Ghim",
+                        icon: session.isPinned ? "pin.slash" : "pin",
+                        weight: .regular, side: 22, action: onPin
+                    )
+                }
                 .padding(.trailing, 8)
             }
         }
