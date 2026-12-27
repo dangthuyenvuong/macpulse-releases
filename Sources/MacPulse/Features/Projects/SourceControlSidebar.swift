@@ -8,6 +8,9 @@ struct SourceControlSidebar: View {
     let model: ProjectsViewModel
     let project: DevProject
     @FocusState private var editingRoot: String?
+    /// How many rows of each changes list have been scrolled to.
+    @State private var limits: [String: Int] = [:]
+    private static let pageSize = 100
 
     private var git: SourceControlModel { model.git }
 
@@ -46,16 +49,16 @@ struct SourceControlSidebar: View {
         let root = repository.root
         let isOpen = !isMultiple || !git.collapsed.contains(root)
 
+        // No stack around the rows: they stay direct children of the lazy one, so only those
+        // on screen are built.
         return Section {
-            VStack(alignment: .leading, spacing: 0) {
-                status(root)
-                if isOpen {
-                    commitArea(repository)
-                    changes(repository)
-                    history(repository)
-                }
+            status(root)
+            if isOpen {
+                commitArea(repository)
+                changes(repository)
+                history(repository)
+                if isMultiple { Color.clear.frame(height: 8) }
             }
-            .padding(.bottom, isMultiple && isOpen ? 8 : 0)
         } header: {
             header(repository, isOpen: isOpen)
         }
@@ -385,13 +388,13 @@ struct SourceControlSidebar: View {
             group("Xung đột", count: state.conflicts.count) {
                 rowButton("Đánh dấu tất cả đã sửa", icon: "plus", in: root) { git.stage(state.conflicts, in: root) }
             }
-            ForEach(state.conflicts) { row($0, in: repository) }
+            rows(state.conflicts, in: repository)
         }
         if !state.staged.isEmpty {
             group("Đã stage", count: state.staged.count) {
                 rowButton("Bỏ stage tất cả", icon: "minus", in: root) { git.unstage(state.staged, in: repository) }
             }
-            ForEach(state.staged) { row($0, in: repository) }
+            rows(state.staged, in: repository)
         }
         group("Thay đổi", count: state.unstaged.count) {
             if !state.unstaged.isEmpty {
@@ -401,11 +404,33 @@ struct SourceControlSidebar: View {
                 rowButton("Stage tất cả", icon: "plus", in: root) { git.stage(state.unstaged, in: root) }
             }
         }
-        ForEach(state.unstaged) { row($0, in: repository) }
+        rows(state.unstaged, in: repository)
         if state.changeCount == 0 {
             note("Không có thay đổi.")
         } else if state.isTruncated {
             note("Chỉ hiển thị \(GitWorkingState.maxChanges) file đầu tiên.")
+        }
+    }
+
+    /// One list of changes, a page at a time: the next one is added when its end scrolls into view.
+    @ViewBuilder
+    private func rows(_ changes: [GitChange], in repository: GitSnapshot) -> some View {
+        if let area = changes.first?.area {
+            let key = "\(repository.root)\n\(area)"
+            let limit = limits[key] ?? Self.pageSize
+            // Two repositories may hold the same path, so the root is part of a row's identity.
+            ForEach(changes.prefix(limit).map { (id: "\(repository.root)\n\($0.id)", change: $0) }, id: \.id) {
+                row($0.change, in: repository)
+            }
+            if changes.count > limit {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 22)
+                    .onAppear { limits[key] = limit + Self.pageSize }
+                    // A new one each page, so it appears again if it is still in view.
+                    .id("\(key)\n\(limit)")
+            }
         }
     }
 
@@ -489,7 +514,10 @@ struct SourceControlSidebar: View {
         .padding(.top, 6)
 
         if isShown {
-            ForEach(repository.history) { commit in
+            ForEach(
+                repository.history.map { (id: "\(repository.root)\n\($0.id)", commit: $0) }, id: \.id
+            ) { item in
+                let commit = item.commit
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
                         Text(commit.subject).lineLimit(1)

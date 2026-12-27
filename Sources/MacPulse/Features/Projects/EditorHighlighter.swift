@@ -39,7 +39,22 @@ final class EditorHighlighter: NSObject {
 
     func rescan() {
         guard let language, let textView else { return }
-        tokens = SyntaxHighlighter.tokens(in: textView.string, language: language)
+        let text = textView.string
+        // A very large file would hold the app while it is read through.
+        if text.utf16.count > 1_000_000 {
+            pending?.cancel()
+            tokens = []
+            pending = Task { [weak self] in
+                let found = await Task.detached(priority: .userInitiated) {
+                    SyntaxHighlighter.tokens(in: text, language: language)
+                }.value
+                guard !Task.isCancelled else { return }
+                self?.tokens = found
+                self?.paint()
+            }
+            return
+        }
+        tokens = SyntaxHighlighter.tokens(in: text, language: language)
         paint()
         // A new view has no size until it has been laid out.
         DispatchQueue.main.async { [weak self] in self?.paint() }
@@ -63,7 +78,7 @@ final class EditorHighlighter: NSObject {
             let middle = (low + high) / 2
             if NSMaxRange(tokens[middle].range) <= range.location { low = middle + 1 } else { high = middle }
         }
-        let length = (textView.string as NSString).length
+        let length = textView.textStorage?.length ?? 0
         while low < tokens.count, tokens[low].range.location < NSMaxRange(range) {
             let token = tokens[low]
             // The text may have shrunk since the last scan.

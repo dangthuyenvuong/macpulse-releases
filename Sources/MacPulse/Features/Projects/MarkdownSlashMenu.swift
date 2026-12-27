@@ -7,6 +7,8 @@ struct MarkdownBlockSupport {
     let imageURL: (String) -> URL?
     /// Keeps a copy of a picture and returns the path to write.
     let addImage: (URL) throws -> String
+    /// Clears out the pictures no task mentions, except those named in the text.
+    var discardUnused: (_ kept: String) -> Void = { _ in }
 }
 
 /// The list under a typed `/`. It never takes the keyboard: the text view passes

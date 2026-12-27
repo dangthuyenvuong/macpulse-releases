@@ -29,6 +29,18 @@ struct MacPulseApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Coming back to the app brings all of its windows up, not only the one
+    /// that was clicked, each keeping its place among the others.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        let frontToBack = NSWindow.windowNumbers(options: []) ?? []
+        for number in frontToBack.reversed() {
+            guard let window = NSApp.window(withWindowNumber: number.intValue),
+                  window.isVisible, window.parent == nil, window.level == .normal
+            else { continue }
+            window.orderFront(nil)
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.activate(ignoringOtherApps: true)

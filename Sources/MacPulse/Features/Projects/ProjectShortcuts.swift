@@ -212,6 +212,8 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
             switch (flags, event.keyCode) {
             case ([], 126): model.moveSelection(by: -1)
             case ([], 125): model.moveSelection(by: 1)
+            case ([.shift], 126): model.moveSelection(by: -1, extending: true)
+            case ([.shift], 125): model.moveSelection(by: 1, extending: true)
             case ([], 123): model.collapseSelection()
             case ([], 124): model.expandSelection()
             // Return, keypad Enter and F2 rename.
@@ -219,7 +221,7 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
                 if let node = model.selectedNode { model.beginRename(node) }
             // Delete and forward delete, with or without Command.
             case ([], 51), ([], 117), (.command, 51):
-                if let node = model.selectedNode, !model.isRoot(node.path) { model.trashTarget = node }
+                model.requestTrashSelection()
             case ([], 49):
                 if let node = model.selectedNode { model.activate(node) }
             case (.command, 125):
@@ -230,7 +232,7 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
                 case (.command, "x"): model.copySelection(cut: true)
                 case (.command, "v"): model.paste()
                 case (.command, "d"):
-                    if let node = model.selectedNode { model.duplicate(node) }
+                    for node in model.selectedNodes where !model.isRoot(node.path) { model.duplicate(node) }
                 case (.command, "n"): model.beginCreate(isFolder: false)
                 case ([.command, .shift], "n"): model.beginCreate(isFolder: true)
                 default: return false
@@ -268,7 +270,8 @@ struct ShortcutsSheet: View {
             ("⇧⌘[  ⇧⌘]", "Tab trước / sau (file hoặc terminal đang focus)"),
         ]),
         ("Khi focus ở cây thư mục", [
-            ("↑ ↓", "Chọn mục trên / dưới"),
+            ("↑ ↓", "Chọn mục trên / dưới (tab xem tạm đổi theo)"),
+            ("⇧↑ ⇧↓ hoặc ⇧ bấm", "Chọn nhiều mục liền nhau"),
             ("← →", "Đóng / mở thư mục"),
             ("Space", "Xem file"),
             ("⌘↓", "Mở file và giữ tab"),

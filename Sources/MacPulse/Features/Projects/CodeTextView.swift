@@ -8,12 +8,16 @@ struct CodeTextView: NSViewRepresentable {
     let text: String
     /// Nil shows the text without colors.
     let language: SyntaxLanguage?
+    var isEditable = true
     let onChange: (String) -> Void
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var onChange: (String) -> Void
         let highlighter: EditorHighlighter
+        /// The text last put in the view. Comparing with it is cheap, where reading
+        /// a large text back from the view on every redraw is not.
+        var shown = ""
         init(language: SyntaxLanguage?, onChange: @escaping (String) -> Void) {
             highlighter = EditorHighlighter(language: language)
             self.onChange = onChange
@@ -35,6 +39,9 @@ struct CodeTextView: NSViewRepresentable {
 
         if let textView = scrollView.documentView as? NSTextView {
             textView.delegate = context.coordinator
+            textView.isEditable = isEditable
+            // Lays out only what is looked at, so a large file opens and scrolls quickly.
+            if !isEditable { textView.layoutManager?.allowsNonContiguousLayout = true }
             textView.identifier = ProjectFocusRegion.editorIdentifier
             textView.allowsUndo = true
             textView.insertionPointColor = .white
@@ -67,9 +74,11 @@ struct CodeTextView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.onChange = onChange
-        guard let textView = scrollView.documentView as? NSTextView, textView.string != text else {
-            return
-        }
+        guard let textView = scrollView.documentView as? NSTextView else { return }
+        if !isEditable, context.coordinator.shown == text { return }
+        context.coordinator.shown = text
+        textView.isEditable = isEditable
+        guard textView.string != text else { return }
         textView.string = text
         context.coordinator.highlighter.rescan()
     }

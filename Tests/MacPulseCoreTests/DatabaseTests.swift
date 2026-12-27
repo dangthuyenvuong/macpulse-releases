@@ -54,6 +54,18 @@ struct DatabaseTests {
         #expect(mode as? Int == 0o600)
     }
 
+    @Test func aRefusedConnectionNamesTheAddress() async {
+        // Port 1 is privileged and unused, so nothing answers.
+        let connection = DatabaseConnection(projectID: UUID(), host: "127.0.0.1", port: 1, sslMode: .disable)
+        do {
+            _ = try await PostgresBrowser.test(connection, password: "x")
+            Issue.record("connected")
+        } catch {
+            #expect(error.localizedDescription
+                == "127.0.0.1:1 từ chối kết nối: không có server nào đang chạy ở cổng này.")
+        }
+    }
+
     /// Needs a throwaway server holding `seed` below: MACPULSE_TEST_POSTGRES_URL=postgres://user:password@host:port/db
     @Test(
         "browses a live PostgreSQL server",

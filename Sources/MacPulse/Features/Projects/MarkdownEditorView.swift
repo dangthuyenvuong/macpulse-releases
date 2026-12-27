@@ -13,6 +13,9 @@ struct MarkdownEditorView: NSViewRepresentable {
     var inset = NSSize(width: 24, height: 18)
     /// Turns on the `/` menu, the `[]` shortcut and pictures.
     var blocks: MarkdownBlockSupport?
+    /// When set, the view is as tall as its text (at least this) and leaves
+    /// scrolling to what holds it.
+    var minHeight: CGFloat?
     let onChange: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
@@ -42,19 +45,23 @@ struct MarkdownEditorView: NSViewRepresentable {
         textView.isContinuousSpellCheckingEnabled = false
         textView.smartInsertDeleteEnabled = false
         textView.textContainerInset = inset
-        if inset.width == 0 { container.lineFragmentPadding = 0 }
+        // A small inset keeps the caret at the start of a line from being cut off.
+        if inset.width < 8 { container.lineFragmentPadding = 0 }
         textView.isVerticallyResizable = true
         textView.autoresizingMask = .width
         textView.maxSize = NSSize(
             width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude
         )
 
-        let scrollView = NSScrollView()
-        scrollView.hasVerticalScroller = true
+        let scrollView = minHeight == nil ? NSScrollView() : GrowingScrollView()
+        scrollView.hasVerticalScroller = minHeight == nil
+        // The window's title bar would otherwise push the text of a growing view down.
+        scrollView.automaticallyAdjustsContentInsets = minHeight == nil
         scrollView.drawsBackground = false
         scrollView.documentView = textView
 
         textView.blocks = blocks
+        textView.updateDragTypeRegistration()
         textView.string = text
         context.coordinator.restyle(textView)
         return scrollView
@@ -62,11 +69,22 @@ struct MarkdownEditorView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.onChange = onChange
+        defer { if minHeight != nil { scrollView.invalidateIntrinsicContentSize() } }
         guard let textView = scrollView.documentView as? MarkdownTextView, textView.string != text else {
             return
         }
         textView.string = text
         context.coordinator.restyle(textView)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard let minHeight, let width = proposal.width, width > 0, width.isFinite,
+              let textView = nsView.documentView as? MarkdownTextView,
+              let layout = textView.layoutManager, let container = textView.textContainer else { return nil }
+        textView.setFrameSize(NSSize(width: width, height: textView.frame.height))
+        layout.ensureLayout(for: container)
+        let height = ceil(layout.usedRect(for: container).height) + inset.height * 2
+        return CGSize(width: width, height: max(minHeight, height))
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
@@ -87,10 +105,16 @@ struct MarkdownEditorView: NSViewRepresentable {
             onChange(textView.string)
             // Restyling would break a character still being composed by an input method.
             if !textView.hasMarkedText() { restyle(textView) }
+            textView.followCaret()
             if textView.blocks != nil { updateSlash(textView) }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
+            // Part of a picture's line would be painted over without the picture.
+            if let view = notification.object as? NSTextView {
+                (view.layoutManager as? MarkdownLayoutManager)?.selection = view.selectedRange()
+                view.needsDisplay = true
+            }
             // The caret may arrive after the text does, as with accessibility input.
             guard slash.isOpen || slashTyped, let textView = notification.object as? MarkdownTextView else { return }
             updateSlash(textView)
@@ -144,6 +168,15 @@ struct MarkdownEditorView: NSViewRepresentable {
 
         func restyle(_ textView: MarkdownTextView) {
             MarkdownStyler.apply(to: textView)
+        }
+
+        /// New text never takes the look of its neighbour, such as the height of
+        /// a picture's line; restyling gives it its own.
+        func textView(
+            _ textView: NSTextView, shouldChangeTypingAttributes old: [String: Any],
+            toAttributes new: [NSAttributedString.Key: Any]
+        ) -> [NSAttributedString.Key: Any] {
+            MarkdownStyler.base
         }
 
         /// Keeps the caret out of hidden markers.
@@ -215,8 +248,25 @@ struct MarkdownEditorView: NSViewRepresentable {
     }
 }
 
+/// Never scrolls itself, so the wheel moves what holds it.
+private final class GrowingScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
+
+    /// The text is given its width before this view has one, and the resizing
+    /// that follows would add the two together and cut the lines off.
+    override func tile() {
+        super.tile()
+        guard let text = documentView, contentSize.width > 0, text.frame.width != contentSize.width else { return }
+        text.setFrameSize(NSSize(width: contentSize.width, height: text.frame.height))
+        contentView.scroll(to: NSPoint(x: 0, y: contentView.bounds.origin.y))
+    }
+}
+
 final class MarkdownTextView: NSTextView {
     var lines: [MarkdownLine] = []
+    /// The text `lines` was read from. In the middle of an edit, and while an
+    /// input method composes, the two differ.
+    var styledText = ""
     var blocks: MarkdownBlockSupport?
     private var images: [String: NSImage] = [:]
 
@@ -227,6 +277,27 @@ final class MarkdownTextView: NSTextView {
               image.size.width > 0, image.size.height > 0 else { return nil }
         images[path] = image
         return image
+    }
+
+    /// A view that grows with its text has to ask what holds it to show the caret,
+    /// once it has been given its new height.
+    func followCaret() {
+        guard enclosingScrollView is GrowingScrollView else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let layout = layoutManager, let container = textContainer,
+                  let outer = enclosingScrollView?.superview else { return }
+            // From the layout, not the screen: the caret is usually out of sight.
+            layout.ensureLayout(for: container)
+            let caret = selectedRange().location
+            let line = caret == (string as NSString).length && !layout.extraLineFragmentRect.isEmpty
+                ? layout.extraLineFragmentRect
+                : layout.lineFragmentRect(
+                    forGlyphAt: min(layout.glyphIndexForCharacter(at: caret), max(0, layout.numberOfGlyphs - 1)),
+                    effectiveRange: nil
+                )
+            let rect = convert(line.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y), to: outer)
+            outer.scrollToVisible(rect.insetBy(dx: 0, dy: -8))
+        }
     }
 
     func showsImage(of line: MarkdownLine) -> Bool {
@@ -268,20 +339,101 @@ final class MarkdownTextView: NSTextView {
     /// A copied picture file, or picture data that comes with no words.
     private func pastedImage(from board: NSPasteboard) -> (file: URL?, data: Data?)? {
         guard blocks != nil else { return nil }
-        let images: [NSPasteboard.ReadingOptionKey: Any] = [
-            .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier],
-        ]
-        if let file = (board.readObjects(forClasses: [NSURL.self], options: images) as? [URL])?.first {
-            return (file, nil)
-        }
+        if let file = pictureFiles(on: board).first { return (file, nil) }
         guard board.string(forType: .string) == nil else { return nil }
         if let png = board.data(forType: .png) { return (nil, png) }
         let png = board.data(forType: .tiff).flatMap(NSBitmapImageRep.init)?.representation(using: .png, properties: [:])
         return png.map { (nil, $0) }
     }
 
+    // MARK: - Copying pictures
+
+    /// The picture's file, when the selection is one picture and nothing else.
+    private var selectedPicture: URL? {
+        let selection = selectedRange()
+        guard selection.length > 0, NSMaxRange(selection) <= (string as NSString).length else { return nil }
+        let chosen = (string as NSString).substring(with: selection).trimmingCharacters(in: .newlines)
+        let found = MarkdownOutline.lines(of: chosen)
+        guard found.count == 1, case .image(let path) = found[0].kind else { return nil }
+        return blocks?.imageURL(path)
+    }
+
+    /// Puts the selected picture itself on the pasteboard, so it can be pasted
+    /// anywhere. False when the selection is not just a picture.
+    func copyPicture(to board: NSPasteboard) -> Bool {
+        guard let url = selectedPicture, let image = NSImage(contentsOf: url) else { return false }
+        board.clearContents()
+        return board.writeObjects([image])
+    }
+
+    override func copy(_ sender: Any?) {
+        if !copyPicture(to: .general) { super.copy(sender) }
+    }
+
+    override func cut(_ sender: Any?) {
+        guard copyPicture(to: .general) else { return super.cut(sender) }
+        insertText("", replacementRange: selectedRange())
+    }
+
+    // MARK: - Dropping pictures
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes + (blocks == nil ? [] : [.fileURL, .png, .tiff])
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        pastedImage(from: sender.draggingPasteboard) == nil ? super.draggingEntered(sender) : .copy
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        // The caret is still moved along, to show where the picture will go.
+        let operation = super.draggingUpdated(sender)
+        return pastedImage(from: sender.draggingPasteboard) == nil ? operation : .copy
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        pastedImage(from: sender.draggingPasteboard) != nil || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let board = sender.draggingPasteboard
+        guard pastedImage(from: board) != nil else { return super.performDragOperation(sender) }
+        window?.makeFirstResponder(self)
+        let point = convert(sender.draggingLocation, from: nil)
+        setSelectedRange(NSRange(location: dropLocation(at: point), length: 0))
+        let files = pictureFiles(on: board)
+        if files.isEmpty {
+            insertPicture(from: board)
+        } else {
+            for file in files { insertImage(file, name: file.deletingPathExtension().lastPathComponent) }
+        }
+        return true
+    }
+
+    /// Before the line it is dropped on the start of, else after it: a picture
+    /// never cuts a line in two.
+    private func dropLocation(at point: NSPoint) -> Int {
+        let text = string as NSString
+        let index = characterIndexForInsertion(at: point)
+        var start = 0, end = 0
+        text.getLineStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: index, length: 0))
+        return index == start ? start : end
+    }
+
+    private func pictureFiles(on board: NSPasteboard) -> [URL] {
+        let images: [NSPasteboard.ReadingOptionKey: Any] = [
+            .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier],
+        ]
+        return board.readObjects(forClasses: [NSURL.self], options: images) as? [URL] ?? []
+    }
+
     override func paste(_ sender: Any?) {
-        guard let image = pastedImage(from: .general) else { return super.paste(sender) }
+        guard pastedImage(from: .general) != nil else { return super.paste(sender) }
+        insertPicture(from: .general)
+    }
+
+    private func insertPicture(from board: NSPasteboard) {
+        guard let image = pastedImage(from: board) else { return }
         if let file = image.file {
             insertImage(file, name: file.deletingPathExtension().lastPathComponent)
         } else if let data = image.data {
@@ -298,8 +450,11 @@ final class MarkdownTextView: NSTextView {
         return super.validateUserInterfaceItem(item)
     }
 
+    /// Nil when the lines are out of date: their ranges would send the caret, or
+    /// an edit, into a picture that has since moved.
     func line(at location: Int) -> MarkdownLine? {
-        lines.last { $0.range.location <= location }
+        guard (string as NSString).isEqual(to: styledText) else { return nil }
+        return lines.last { $0.range.location <= location }
     }
 
     /// A heading or quote marker disappears once there is text after it.

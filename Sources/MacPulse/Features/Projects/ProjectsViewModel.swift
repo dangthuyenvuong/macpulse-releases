@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import AppKit
 import MacPulseDatabase
 import Foundation
@@ -76,6 +77,7 @@ final class ProjectsViewModel {
     ))
     /// Which view the left column shows; each project keeps its own.
     private(set) var workBoards: WorkBoards?
+    let boardSync = BoardSyncModel()
     private var loadedBoardsID: UUID?
     /// Whether the boards shown are in the project's .macpulse folder.
     @ObservationIgnored private var boardsAreSaved = false
@@ -89,6 +91,17 @@ final class ProjectsViewModel {
             projectsFile: projectsFile, project: project.id,
             root: URL(fileURLWithPath: folder.path, isDirectory: true)
         )
+    }
+
+    func boardStore(of project: UUID) -> WorkBoardStore? {
+        guard let found = list.known.first(where: { $0.id == project }) else { return nil }
+        return try? Self.boardStore(found, projectsFile: store.fileURL)
+    }
+
+    /// Boards were changed by something other than the view: show them again.
+    func boardsChanged(of id: UUID) {
+        guard loadedBoardsID == id, let project = list.known.first(where: { $0.id == id }) else { return }
+        show(Result { try Self.boardStore(project, projectsFile: store.fileURL).load() }, of: id)
     }
 
     func loadBoards(_ id: UUID?) async {
@@ -108,6 +121,8 @@ final class ProjectsViewModel {
 
     /// Picks up changes made outside, such as by git.
     private func reloadBoards(_ project: DevProject) {
+        // Files changed: a linked board may have something to send.
+        boardSync.poke()
         guard sidebarMode == .boards, loadedBoardsID == project.id else { return }
         show(Result { try Self.boardStore(project, projectsFile: store.fileURL).load() }, of: project.id)
     }
@@ -145,6 +160,7 @@ final class ProjectsViewModel {
                 workBoards = result.boards
                 boardsAreSaved = result.isSaved
             }
+            boardSync.poke()
             return result.boards
         } catch {
             errorMessage = "Không lưu được bảng công việc: \(error.localizedDescription)"
@@ -197,7 +213,8 @@ final class ProjectsViewModel {
             markdownSourcePaths.remove(path)
         }
     }
-    var trashTarget: ProjectFileNode?
+    /// What is about to go to the Trash, waiting for a yes.
+    var trashTargets: [ProjectFileNode] = []
     @ObservationIgnored weak var explorerView: NSView?
     @ObservationIgnored private var cutMarker: Int?
     private(set) var edit: ProjectTreeEdit?
@@ -205,6 +222,9 @@ final class ProjectsViewModel {
     /// The roots of each project shown so far.
     private var folderCache: [UUID: [WorkspaceFolder]] = [:]
     private var selections: [UUID: String] = [:]
+    /// The rows a Shift selection runs between. It counts only while its head is
+    /// still the selection, so anything else that selects ends it.
+    private var ranges: [UUID: (anchor: String, head: String)] = [:]
     @ObservationIgnored private var gitTask: Task<Void, Never>?
     @ObservationIgnored private var gitIsStale = false
 
@@ -472,6 +492,22 @@ final class ProjectsViewModel {
     /// The highlighted file or folder.
     var selection: String? {
         list.selectedID.flatMap { selections[$0] }
+    }
+
+    /// Every highlighted row: one, or those a Shift selection covers.
+    var selectedPaths: [String] {
+        guard let id = list.selectedID, let selection else { return [] }
+        guard let range = ranges[id], range.head == selection else { return [selection] }
+        let rows = treeRows.filter { !$0.isDraft }.map(\.node.path)
+        return TreeSelection.range(in: rows, anchor: range.anchor, head: range.head)
+    }
+
+    /// Selects from where the range began, or from the selection, to `path`.
+    func extendSelection(to path: String) {
+        guard let id = list.selectedID else { return }
+        let anchor = ranges[id].flatMap { $0.head == selections[id] ? $0.anchor : nil } ?? selections[id] ?? path
+        ranges[id] = (anchor, path)
+        selections[id] = path
     }
 
     // MARK: - Roots
@@ -1036,6 +1072,42 @@ final class ProjectsViewModel {
         }
     }
 
+    /// Compose files are only read once the user picks them, and only from inside the project.
+    func addComposeFiles(to project: DevProject) {
+        let roots = folders(of: project).map(\.path)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.yaml]
+        panel.directoryURL = roots.first.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        panel.message = "Chọn file Compose trong thư mục dự án"
+        panel.prompt = "Thêm"
+        guard panel.runModal() == .OK else { return }
+        let picked = panel.urls.map { $0.standardizedFileURL.path }
+        let inside = picked.filter { file in roots.contains { file.hasPrefix($0 + "/") } }
+        if inside.count < picked.count {
+            errorMessage = "Chỉ thêm được file nằm trong thư mục dự án."
+        }
+        list.addComposeFiles(inside, to: project.id)
+        persist()
+    }
+
+    func removeComposeFile(_ file: String, from project: DevProject) {
+        list.removeComposeFile(file, from: project.id)
+        persist()
+    }
+
+    /// Opens a Docker log or shell in a terminal of its own, or shows the one already running it.
+    func openDocker(_ command: RunCommand, in project: DevProject) {
+        prefersTerminal = true
+        let folders = folders(of: project)
+        // In a workspace the same service name may be in two folders.
+        let folder = project.isWorkspace
+            ? folders.first { command.directory == $0.path || command.directory.hasPrefix($0.path + "/") }?.path
+            : nil
+        open([command], itemID: "docker:\(command.directory):\(command.name)", folder: folder, in: project)
+    }
+
     /// Roots whose `tasks.json` has tasks, each with its own "run all" button.
     func foldersWithTasks(in project: DevProject) -> [WorkspaceFolder] {
         folders(of: project).filter { folder in
@@ -1200,6 +1272,7 @@ final class ProjectsViewModel {
     /// A single click previews a file; `pinned` keeps its tab.
     func activate(_ node: ProjectFileNode, pinned: Bool = false) {
         guard let id = list.selectedID else { return }
+        ranges[id] = nil
         selections[id] = node.path
         if node.isDirectory {
             if expanded[id, default: []].remove(node.path) == nil {
@@ -1516,13 +1589,33 @@ final class ProjectsViewModel {
         return treeRows.first { !$0.isDraft && $0.node.path == selection }?.node
     }
 
-    func moveSelection(by offset: Int) {
+    /// The selected items on screen; a folder stands for what is inside it.
+    var selectedNodes: [ProjectFileNode] {
+        guard isSidebarVisible else { return [] }
+        let paths = Set(TreeSelection.topmost(selectedPaths))
+        return treeRows.filter { !$0.isDraft && paths.contains($0.node.path) }.map(\.node)
+    }
+
+    /// Asks before the selected items go to the Trash. A workspace's folders stay.
+    func requestTrashSelection() {
+        trashTargets = selectedNodes.filter { !isRoot($0.path) }
+    }
+
+    /// With `extending` the range grows. Otherwise a file preview that is open
+    /// follows the selection from file to file.
+    func moveSelection(by offset: Int, extending: Bool = false) {
         guard let id = list.selectedID else { return }
         let paths = treeRows.filter { !$0.isDraft }.map(\.node.path)
         guard !paths.isEmpty else { return }
         let current = selection.flatMap { paths.firstIndex(of: $0) }
         let next = current.map { min(max($0 + offset, 0), paths.count - 1) } ?? 0
+        guard !extending else { return extendSelection(to: paths[next]) }
+        ranges[id] = nil
         selections[id] = paths[next]
+        if editors[id]?.preview != nil,
+           let node = treeRows.first(where: { $0.node.path == paths[next] })?.node, !node.isDirectory {
+            activate(node)
+        }
     }
 
     /// The right arrow opens a folder, then steps into it.
@@ -1553,10 +1646,11 @@ final class ProjectsViewModel {
 
     /// Puts the selection on the system clipboard, so Finder can paste it too.
     func copySelection(cut: Bool) {
-        guard let node = selectedNode, !(cut && isRoot(node.path)) else { return }
+        let nodes = selectedNodes.filter { !(cut && isRoot($0.path)) }
+        guard !nodes.isEmpty else { return }
         let board = NSPasteboard.general
         board.clearContents()
-        board.writeObjects([URL(fileURLWithPath: node.path) as NSURL])
+        board.writeObjects(nodes.map { URL(fileURLWithPath: $0.path) as NSURL })
         cutMarker = cut ? board.changeCount : nil
     }
 
@@ -1571,6 +1665,12 @@ final class ProjectsViewModel {
     /// Items dropped from inside the project move; anything from outside is copied.
     func drop(_ urls: [URL], into directory: String) {
         guard let project = selectedProject else { return }
+        var urls = urls
+        // Dragging one of the selected rows takes them all along.
+        if urls.count == 1, selectedPaths.count > 1, selectedPaths.contains(urls[0].path) {
+            urls = selectedNodes.map { URL(fileURLWithPath: $0.path) }
+                .filter { $0.path != directory && !directory.hasPrefix($0.path + "/") }
+        }
         for url in urls where !isRoot(url.path) {
             transfer([url], into: directory, moving: root(of: url.path, in: project) != nil)
         }
@@ -1710,15 +1810,19 @@ final class ProjectsViewModel {
         }
     }
 
-    func moveToTrash(_ node: ProjectFileNode) {
-        guard let id = list.selectedID, !isRoot(node.path) else { return }
-        do {
-            try FileManager.default.trashItem(at: URL(fileURLWithPath: node.path), resultingItemURL: nil)
-            move(node.path, to: nil, in: id)
-            refresh()
-        } catch {
-            errorMessage = "Không chuyển được “\(node.name)” vào Thùng rác: \(error.localizedDescription)"
+    func moveToTrash(_ nodes: [ProjectFileNode]) {
+        guard let id = list.selectedID else { return }
+        var failures: [String] = []
+        for node in nodes where !isRoot(node.path) {
+            do {
+                try FileManager.default.trashItem(at: URL(fileURLWithPath: node.path), resultingItemURL: nil)
+                move(node.path, to: nil, in: id)
+            } catch {
+                failures.append("Không chuyển được “\(node.name)” vào Thùng rác: \(error.localizedDescription)")
+            }
         }
+        if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
+        refresh()
     }
 
     func collapseAll() {

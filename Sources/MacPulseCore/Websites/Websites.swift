@@ -21,15 +21,6 @@ public struct Website: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-extension Website {
-    /// The ready-made work management app offered in the rail's "+" menu.
-    public static let workManagement = Website(
-        name: "Quản lý công việc",
-        url: URL(string: "https://erp.spacedev.vn/")!,
-        browserSignIn: true
-    )
-}
-
 public struct WebsiteStore: Sendable {
     public let fileURL: URL
 

@@ -31,8 +31,6 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
         }
     }
 
-    public enum DeadlineStatus: Sendable { case overdue, today, soon }
-
     public let id: UUID
     public var columnID: UUID
     public var title = ""
@@ -52,7 +50,11 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
     public var trackedSeconds: Int?
 
     public init(columnID: UUID) {
-        id = UUID()
+        self.init(id: UUID(), columnID: columnID)
+    }
+
+    init(id: UUID, columnID: UUID) {
+        self.id = id
         self.columnID = columnID
         created = Date()
     }
@@ -108,37 +110,6 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
         return card
     }
 
-    /// Only finished-or-not and the next three days are worth a warning.
-    public func deadlineStatus(today: Date = Date(), calendar: Calendar = .current) -> DeadlineStatus? {
-        guard let due else { return nil }
-        let days = calendar.dateComponents(
-            [.day], from: calendar.startOfDay(for: today), to: calendar.startOfDay(for: due)
-        ).day ?? 0
-        if days < 0 { return .overdue }
-        if days == 0 { return .today }
-        return days <= 3 ? .soon : nil
-    }
-
-    public var schedule: ClosedRange<Date>? {
-        guard let a = start ?? due, let b = due ?? start else { return nil }
-        return min(a, b)...max(a, b)
-    }
-
-    public var isTiming: Bool { timerStarted != nil }
-
-    public func seconds(at now: Date = Date()) -> Int {
-        (trackedSeconds ?? 0) + (timerStarted.map { max(0, Int(now.timeIntervalSince($0))) } ?? 0)
-    }
-
-    public mutating func toggleTimer(at now: Date = Date()) {
-        if isTiming {
-            trackedSeconds = seconds(at: now)
-            timerStarted = nil
-        } else {
-            timerStarted = now
-        }
-    }
-
     /// An open editor taking in a change made elsewhere: a field follows unless it
     /// has an edit of its own that is not saved yet.
     public func merging(old: WorkCard, new: WorkCard) -> WorkCard {
@@ -164,32 +135,23 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
             case green, yellow, orange, red, purple, blue, teal, lime, fuchsia, gray
         }
 
-        public enum Archive: String, Codable, Sendable, CaseIterable {
-            case daily, weekStart, weekEnd
-        }
-
         public let id: UUID
         public var name: String
-        public var collapsed: Bool?
         public var color: Color?
-        public var requireSubtasksDone: Bool?
-        public var allowTimeTracking: Bool?
-        public var oneTaskPerAssignee: Bool?
-        public var hideDeadline: Bool?
-        public var autoSortByDeadline: Bool?
+        /// Set by an earlier version's column settings; still honored.
         public var autoCompleteOnMove: Bool?
-        public var autoArchive: Archive?
-        public var archivedThrough: Date?
+
+        /// Whether a card entering the column is done.
+        public var finishesCards: Bool { autoCompleteOnMove == true || name == "Hoàn thành" }
 
         public init(_ name: String) {
-            id = UUID()
+            self.init(id: UUID(), name: name)
+        }
+
+        init(id: UUID, name: String) {
+            self.id = id
             self.name = name
         }
-    }
-
-    public enum MoveBlock: Equatable, Sendable {
-        case unfinishedChecklist
-        case assigneeBusy(String)
     }
 
     public let id: UUID
@@ -197,9 +159,22 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
     public var columns = [Column("Cần làm"), Column("Đang làm"), Column("Hoàn thành")]
     public var cards: [WorkCard] = []
     public var templates: [WorkCard]?
+    /// How an AI is to work on this board's tasks, in Markdown.
+    public var instructions: String?
 
-    public init(_ name: String) {
+    public static let defaultInstructions = """
+    - Chỉ làm công việc ở cột "Cần làm", ưu tiên cao làm trước.
+    - Bắt đầu làm thì chuyển công việc sang "Đang làm".
+    - Yêu cầu chưa rõ thì hỏi lại, không tự đoán.
+    - Làm xong phải kiểm chứng (build, test, chạy thử) rồi mới đánh dấu checklist và chuyển sang "Kiểm tra lại".
+    - Không tự chuyển sang "Hoàn thành".
+    - Chưa làm được thì giữ nguyên công việc và ghi rõ lý do.
+    - Không commit, push hay xóa dữ liệu khi chưa được yêu cầu.
+    """
+
+    public init(_ name: String, instructions: String = WorkBoard.defaultInstructions) {
         self.init(id: UUID(), name: name)
+        self.instructions = instructions
     }
 
     init(id: UUID, name: String) {
@@ -207,86 +182,56 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
         self.name = name
     }
 
-    /// The cards shown in a column, in order: pinned first, then by deadline if it asks.
-    public func ordered(_ list: [WorkCard], in column: Column) -> [WorkCard] {
-        var result = list.filter { $0.columnID == column.id && $0.archived == nil }
-        if column.autoSortByDeadline == true {
-            result.sort { ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture) }
-        }
-        return result.filter { $0.pinned == true } + result.filter { $0.pinned != true }
+    /// Cards still to be done: neither fully ticked nor in a column that finishes them.
+    public var openCount: Int {
+        let finished = Set(columns.filter(\.finishesCards).map(\.id))
+        return cards.filter { $0.archived == nil && $0.percent < 100 && !finished.contains($0.columnID) }.count
     }
 
-    /// Why a card may not enter a column; nil when it may, or is already there.
-    public func moveBlock(_ card: WorkCard, to columnID: UUID) -> MoveBlock? {
-        guard let column = columns.first(where: { $0.id == columnID }),
-              cards.first(where: { $0.id == card.id })?.columnID != columnID else { return nil }
-        if column.requireSubtasksDone == true, column.autoCompleteOnMove != true,
-           card.todos.done < card.todos.total {
-            return .unfinishedChecklist
-        }
-        let owner = card.assignee.trimmingCharacters(in: .whitespaces)
-        if column.oneTaskPerAssignee == true, !owner.isEmpty,
-           cards.contains(where: {
-               $0.id != card.id && $0.columnID == columnID && $0.archived == nil
-                   && $0.assignee.trimmingCharacters(in: .whitespaces)
-                       .localizedCaseInsensitiveCompare(owner) == .orderedSame
-           }) {
-            return .assigneeBusy(owner)
-        }
-        return nil
+    /// The cards shown in a column, in order: pinned first.
+    public func ordered(_ list: [WorkCard], in column: Column) -> [WorkCard] {
+        let result = list.filter { $0.columnID == column.id && $0.archived == nil }
+        return result.filter { $0.pinned == true } + result.filter { $0.pinned != true }
     }
 
     /// What happens to a card that has just entered a column.
     private func entered(_ card: inout WorkCard, column: Column) {
         card.log("Chuyển sang “\(column.name)”")
-        if column.autoCompleteOnMove == true {
+        if column.finishesCards {
             card.setCompleted(true)
         }
     }
 
     /// Moves a card to a column, before another card or else to the end.
-    @discardableResult
-    public mutating func move(_ id: UUID, to columnID: UUID, before target: UUID? = nil) -> MoveBlock? {
+    public mutating func move(_ id: UUID, to columnID: UUID, before target: UUID? = nil) {
         guard let column = columns.first(where: { $0.id == columnID }),
-              let index = cards.firstIndex(where: { $0.id == id }), target != id else { return nil }
+              let index = cards.firstIndex(where: { $0.id == id }), target != id else { return }
         var card = cards[index]
-        if let block = moveBlock(card, to: columnID) { return block }
         if card.columnID != columnID {
             card.columnID = columnID
             entered(&card, column: column)
         }
         cards.remove(at: index)
         cards.insert(card, at: target.flatMap { t in cards.firstIndex { $0.id == t } } ?? cards.endIndex)
-        return nil
     }
 
-    /// Adds or replaces a card. A column change that is not allowed is undone and reported.
-    @discardableResult
-    public mutating func upsert(_ edited: WorkCard) -> MoveBlock? {
+    /// Adds or replaces a card.
+    public mutating func upsert(_ edited: WorkCard) {
         var card = edited
         guard let index = cards.firstIndex(where: { $0.id == card.id }) else {
             card.log("Tạo công việc")
             cards.append(card)
-            return nil
+            return
         }
         let old = cards[index]
-        var block: MoveBlock?
-        if card.columnID != old.columnID {
-            block = moveBlock(card, to: card.columnID)
-            if block != nil {
-                card.columnID = old.columnID
-            } else if let column = columns.first(where: { $0.id == card.columnID }) {
-                entered(&card, column: column)
-            }
+        if card.columnID != old.columnID, let column = columns.first(where: { $0.id == card.columnID }) {
+            entered(&card, column: column)
         }
         if card.title != old.title, !old.title.isEmpty { card.log("Đổi tên thành “\(card.title)”") }
-        if card.start != old.start || card.due != old.due { card.log("Đổi thời gian") }
-        if card.assignee != old.assignee { card.log("Đổi người phụ trách") }
         if (card.percent == 100) != (old.percent == 100) {
             card.log(card.percent == 100 ? "Đánh dấu hoàn thành" : "Mở lại công việc")
         }
         cards[index] = card
-        return block
     }
 
     public mutating func archiveCards(in column: UUID, at now: Date = Date()) {
@@ -294,34 +239,6 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
             cards[i].archived = now
             cards[i].log("Lưu trữ")
         }
-    }
-
-    /// Archives the columns whose day has come since the last time. Returns whether anything changed.
-    @discardableResult
-    public mutating func runAutoArchive(now: Date = Date(), calendar: Calendar = .current) -> Bool {
-        var changed = false
-        for i in columns.indices {
-            guard let frequency = columns[i].autoArchive else { continue }
-            var boundary = calendar.startOfDay(for: now)
-            if frequency != .daily {
-                let weekday = frequency == .weekStart ? 2 : 1
-                while calendar.component(.weekday, from: boundary) != weekday,
-                      let earlier = calendar.date(byAdding: .day, value: -1, to: boundary) {
-                    boundary = earlier
-                }
-            }
-            // Switching it on must not archive at once.
-            guard let done = columns[i].archivedThrough else {
-                columns[i].archivedThrough = now
-                changed = true
-                continue
-            }
-            guard done < boundary else { continue }
-            archiveCards(in: columns[i].id, at: now)
-            columns[i].archivedThrough = now
-            changed = true
-        }
-        return changed
     }
 
     /// Removes a column and its cards. A board keeps at least one column.
@@ -365,8 +282,8 @@ public struct WorkBoards: Codable, Equatable, Sendable {
         boards.first { $0.id == selectedID } ?? boards.first
     }
 
-    public mutating func add(_ name: String) {
-        let board = WorkBoard(name)
+    public mutating func add(_ name: String, instructions: String = WorkBoard.defaultInstructions) {
+        let board = WorkBoard(name, instructions: instructions)
         boards.append(board)
         selectedID = board.id
     }

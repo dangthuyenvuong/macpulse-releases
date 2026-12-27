@@ -29,7 +29,10 @@ public enum ProjectFileContent: Equatable, Sendable {
 /// Access to the files of a project. Listing and reading are bounded.
 public enum ProjectFiles {
     public static let maxEntries = 2_000
-    public static let maxTextBytes = 1_000_000
+    public static let maxTextBytes = 10_000_000
+    /// Larger files are shown but not edited: every key would copy and compare the
+    /// whole text, and an unsaved draft is written out with the window state.
+    public static let maxEditableBytes = 1_000_000
     private static let hiddenNames: Set<String> = [".git", ".DS_Store"]
 
     /// One level of a folder: directories first, then files, in Finder order.
