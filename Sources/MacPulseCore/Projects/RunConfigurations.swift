@@ -60,6 +60,8 @@ public struct RunConfigurations: Equatable, Sendable {
     private var tasksText = Data()
     private var launchText = Data()
     public private(set) var items: [RunItem] = []
+    /// `runAllLabel` of `tasks.json`: what its "run all" button is called.
+    public private(set) var runAllLabel: String?
     /// Files that exist but could not be read.
     public private(set) var problems: [String] = []
 
@@ -71,6 +73,10 @@ public struct RunConfigurations: Equatable, Sendable {
         result.folders = folders
         result.tasksText = result.read("tasks.json")
         result.launchText = result.read("launch.json")
+
+        let title = (result.object(result.tasksText)["runAllLabel"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        result.runAllLabel = title?.isEmpty == false ? title : nil
 
         var items: [RunItem] = []
         for task in result.tasks where task["hide"] as? Bool != true {
