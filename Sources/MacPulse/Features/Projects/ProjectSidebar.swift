@@ -25,6 +25,7 @@ struct ProjectSidebar: View {
     var body: some View {
         VStack(spacing: 0) {
             viewTabs
+            viewHeader
 
             if model.sidebarMode == .boards {
                 WorkBoardSidebar(model: model).id(project.id)
@@ -70,17 +71,12 @@ struct ProjectSidebar: View {
         }
     }
 
+    /// The views on one row. What the selected view can do goes in the header
+    /// below, so these never wrap or move when the view changes.
     private var viewTabs: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) {
-                modes
-                Spacer(minLength: 0)
-                actions
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) { modes }
-                HStack(spacing: 2) { actions }
-            }
+        HStack(spacing: 4) {
+            modes
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 6)
@@ -118,21 +114,43 @@ struct ProjectSidebar: View {
         .accessibilityLabel(counts.summary)
     }
 
-    /// The chat views have their own row below, and the boards need none.
+    /// The name of the view and its actions. The chat views have their own
+    /// header, and the boards need none.
     @ViewBuilder
-    private var actions: some View {
-        if model.sidebarMode == .database {
-            headerButton("Kết nối mới", icon: "plus") {
-                model.newDatabaseConnection(in: project)
+    private var viewHeader: some View {
+        switch model.sidebarMode {
+        case .explorer:
+            header("Explorer") {
+                headerButton("File mới", icon: "doc.badge.plus", shortcut: "⌘N") { create(isFolder: false) }
+                headerButton("Thư mục mới", icon: "folder.badge.plus", shortcut: "⇧⌘N") { create(isFolder: true) }
+                headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
+                headerButton("Thu gọn tất cả", icon: "square.on.square") { model.collapseAll() }
             }
-        } else if model.sidebarMode == .sourceControl {
-            headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
-        } else if model.sidebarMode == .explorer {
-            headerButton("File mới", icon: "doc.badge.plus", shortcut: "⌘N") { create(isFolder: false) }
-            headerButton("Thư mục mới", icon: "folder.badge.plus", shortcut: "⇧⌘N") { create(isFolder: true) }
-            headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
-            headerButton("Thu gọn tất cả", icon: "square.on.square") { model.collapseAll() }
+        case .sourceControl:
+            header("Source Control") {
+                headerButton("Làm mới", icon: "arrow.clockwise") { model.refresh() }
+            }
+        case .database:
+            header("Database") {
+                headerButton("Kết nối mới", icon: "plus") { model.newDatabaseConnection(in: project) }
+            }
+        case .claude, .codex, .boards:
+            EmptyView()
         }
+    }
+
+    private func header(_ title: String, @ViewBuilder actions: () -> some View) -> some View {
+        HStack(spacing: 2) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            actions()
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.bottom, 4)
     }
 
     /// Which app's chats are listed, and what can be done with them.
