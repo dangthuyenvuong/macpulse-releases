@@ -95,13 +95,18 @@ struct ProjectSidebar: View {
             .overlay { chatBadges(.codex) }
     }
 
-    /// Unread chats at the top of the app's icon, working ones at the bottom.
+    /// On the app's icon: unread chats at the top, working ones at the bottom
+    /// and, on the other side, those waiting for an answer.
     private func chatBadges(_ app: ChatApp) -> some View {
         let counts = model.chatCounts(app, in: project)
         return ZStack {
             if counts.unread > 0 {
                 CountBadge(count: counts.unread, color: Theme.selection)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
+            if counts.waiting > 0 {
+                WaitingBadge(count: counts.waiting)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             if counts.busy > 0 {
                 BusyBadge(count: counts.busy)

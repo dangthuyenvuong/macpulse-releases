@@ -1,13 +1,15 @@
 import AppKit
 import MacPulseCore
 
-/// How many chats are working, and how many finished and have not been looked at.
+/// How many chats are working, how many wait for an answer, and how many
+/// finished and have not been looked at.
 struct ChatCounts {
     var busy = 0
+    var waiting = 0
     var unread = 0
 
     var summary: String {
-        [busy > 0 ? "\(busy) đang chạy" : nil, unread > 0 ? "\(unread) chưa xem" : nil]
+        [waiting > 0 ? "\(waiting) chờ trả lời" : nil, busy > 0 ? "\(busy) đang chạy" : nil, unread > 0 ? "\(unread) chưa xem" : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }
 }
@@ -47,11 +49,16 @@ extension ProjectsViewModel {
         chatActivity[app]?.contains { $0.id == sessionID && list.isUnread($0, app: app) } == true
     }
 
+    func isWaiting(_ sessionID: String, app: ChatApp) -> Bool {
+        chatActivity[app]?.contains { $0.id == sessionID && $0.isWaiting } == true
+    }
+
     func chatCounts(_ app: ChatApp, in project: DevProject) -> ChatCounts {
         guard let path = project.chatProject(for: app) else { return ChatCounts() }
         var counts = ChatCounts()
         for chat in chatActivity[app] ?? [] where chat.project == path {
             if chat.isBusy { counts.busy += 1 }
+            if chat.isWaiting { counts.waiting += 1 }
             if list.isUnread(chat, app: app) { counts.unread += 1 }
         }
         return counts
@@ -61,6 +68,7 @@ extension ProjectsViewModel {
         ChatApp.allCases.reduce(into: ChatCounts()) { total, app in
             let counts = chatCounts(app, in: project)
             total.busy += counts.busy
+            total.waiting += counts.waiting
             total.unread += counts.unread
         }
     }

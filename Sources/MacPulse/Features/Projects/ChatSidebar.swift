@@ -171,7 +171,8 @@ struct ChatSidebar: View {
     }
 
     private func isDone(_ session: ChatSession) -> Bool {
-        !busy.contains(session.id) && model.isChatDone(session)
+        !busy.contains(session.id) && !model.isWaiting(session.id, app: app)
+            && model.isChatDone(session)
     }
 
     @ViewBuilder
@@ -232,6 +233,7 @@ struct ChatSidebar: View {
             isActive: model.activeChat(app, of: project.id) == session.id,
             isOpen: model.isClaudeSessionOpen(session.id, in: project.id),
             isBusy: busy.contains(session.id),
+            isWaiting: model.isWaiting(session.id, app: app),
             isUnread: !busy.contains(session.id) && model.isUnread(session.id, app: app),
             isDone: isDone(session),
             exists: FileManager.default.fileExists(atPath: session.directory)
@@ -286,6 +288,8 @@ private struct ChatSessionRow: View {
     let isActive: Bool
     let isOpen: Bool
     let isBusy: Bool
+    /// Asked something and waits for the answer.
+    let isWaiting: Bool
     /// Finished since it was last looked at.
     let isUnread: Bool
     /// Marked as finished.
@@ -315,7 +319,13 @@ private struct ChatSessionRow: View {
             HStack(spacing: 7) {
                 // Kept empty for other chats, so the titles stay in line.
                 ZStack {
-                    if isBusy {
+                    // A question matters more than work going on beside it.
+                    if isWaiting {
+                        Image(systemName: "questionmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.yellow)
+                            .attentionPulse()
+                    } else if isBusy {
                         WorkingSpinner(app: session.app)
                     } else if isDone {
                         Image(systemName: "checkmark.circle.fill")
@@ -330,10 +340,19 @@ private struct ChatSessionRow: View {
                 }
                 .frame(width: 14, height: 16)
                 Text(session.title)
-                    .font(.system(size: 12, weight: isUnread ? .bold : .regular))
+                    .font(.system(size: 12, weight: isUnread || isWaiting ? .bold : .regular))
                     .foregroundStyle(isDone && !isActive ? Theme.secondaryText : .white)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if isWaiting {
+                    Text("Chờ trả lời")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Theme.yellow, in: Capsule())
+                        .fixedSize()
+                }
                 if isUnread {
                     Circle()
                         // Blue would be lost on the blue of the open chat.

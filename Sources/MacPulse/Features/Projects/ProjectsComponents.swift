@@ -37,6 +37,11 @@ struct ProjectTab: View {
                             .help("\(runningCount) terminal đang chạy lệnh")
                             .accessibilityLabel("\(runningCount) terminal đang chạy lệnh")
                     }
+                    if chats.waiting > 0 {
+                        WaitingBadge(count: chats.waiting)
+                            .help("\(chats.waiting) chat chờ trả lời")
+                            .accessibilityLabel("\(chats.waiting) chat chờ trả lời")
+                    }
                     if chats.busy > 0 {
                         BusyBadge(count: chats.busy)
                             .help("\(chats.busy) chat đang chạy")
@@ -92,6 +97,110 @@ struct CountBadge: View {
             .padding(.horizontal, 3)
             .frame(minWidth: 13, minHeight: 13)
             .background(color, in: Capsule())
+    }
+}
+
+/// The count of chats waiting for an answer, marked with a question so it does
+/// not read as one more unread or running count.
+struct WaitingBadge: View {
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 1) {
+            Image(systemName: "questionmark")
+                .font(.system(size: 7.5, weight: .heavy))
+            if count > 1 {
+                Text(count > 99 ? "99+" : "\(count)")
+                    .font(.system(size: 8.5, weight: .bold).monospacedDigit())
+            }
+        }
+        .foregroundStyle(Color.black)
+        .padding(.horizontal, 3)
+        .frame(minWidth: 13, minHeight: 13)
+        .background(Theme.yellow, in: Capsule())
+        .attentionPulse()
+    }
+}
+
+extension View {
+    /// Ripples behind a mark that waits for the user. Nothing moves with
+    /// "reduce motion" on.
+    func attentionPulse() -> some View {
+        modifier(AttentionPulse())
+    }
+}
+
+private struct AttentionPulse: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.background {
+            if !reduceMotion {
+                PulseHalo().allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+/// Core Animation as well, for the same reason as `BusyRing`.
+private struct PulseHalo: NSViewRepresentable {
+    func makeNSView(context: Context) -> HaloView { HaloView() }
+    func updateNSView(_ view: HaloView, context: Context) {}
+
+    final class HaloView: NSView {
+        private let waves = [CALayer(), CALayer()]
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            // The waves spread past the mark they sit behind.
+            clipsToBounds = false
+            layer?.masksToBounds = false
+            for wave in waves {
+                wave.backgroundColor = NSColor(Theme.yellow).cgColor
+                wave.opacity = 0
+                layer?.addSublayer(wave)
+            }
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            pulse()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { pulse() }
+        }
+
+        private func pulse() {
+            guard bounds.width > 0, bounds.height > 0 else { return }
+            let period = 1.4
+            for (index, wave) in waves.enumerated() {
+                wave.frame = bounds
+                wave.cornerRadius = min(bounds.width, bounds.height) / 2
+
+                let grow = CABasicAnimation(keyPath: "transform.scale")
+                grow.fromValue = 1
+                grow.toValue = 2.1
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0.75
+                fade.toValue = 0
+                let group = CAAnimationGroup()
+                group.animations = [grow, fade]
+                group.duration = period
+                group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                group.repeatCount = .infinity
+                // Half a turn apart, so one is always on the way out.
+                group.timeOffset = period / 2 * Double(index)
+                group.isRemovedOnCompletion = false
+                wave.add(group, forKey: "pulse")
+            }
+        }
     }
 }
 
