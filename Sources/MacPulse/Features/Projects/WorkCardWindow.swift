@@ -12,6 +12,7 @@ extension Notification.Name {
 final class WorkCardPanel: NSPanel {
     override func close() {
         NotificationCenter.default.post(name: .workCardWillClose, object: self)
+        parent?.removeChildWindow(self)
         super.close()
         // Later: the close may come from a button inside the content.
         DispatchQueue.main.async { [self] in contentViewController = nil }
@@ -35,7 +36,9 @@ enum WorkCardWindow {
         let blocks = store.map { store in
             MarkdownBlockSupport(
                 imageURL: { store.imageURL($0, board: board) },
-                addImage: { try store.addImage($0, board: board) }
+                addImage: { try store.addImage($0, board: board) },
+                // A picture left behind is harmless, so a failure says nothing.
+                discardUnused: { try? store.trashUnusedImages(board: board, keeping: $0) }
             )
         }
         let content = WorkCardContent(
@@ -51,8 +54,7 @@ enum WorkCardWindow {
         panel.title = "Công việc"
         panel.contentViewController = controller
         panel.contentMinSize = NSSize(width: 560, height: 420)
-        panel.isFloatingPanel = true
-        panel.hidesOnDeactivate = true
+        panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         if let frame {
             panel.setFrame(frame, display: false)
@@ -64,6 +66,63 @@ enum WorkCardWindow {
         current = panel
         projectID = project
         panel.makeKeyAndOrderFront(nil)
+        watchWindows()
+        place()
+    }
+
+    private static var isWatching = false
+
+    private static var mainWindow: NSWindow? {
+        NSApp.windows.first { !($0 is NSPanel) && $0.isVisible && $0.canBecomeMain }
+    }
+
+    /// A child of the main window stays above the board without floating over
+    /// other apps. macOS hides a child on any other display than its parent's,
+    /// so the task window is one only while it is wholly on that display.
+    private static func place() {
+        guard let panel = current, panel.isVisible, let main = mainWindow, let home = main.screen else { return }
+        let shares = !NSScreen.screens.contains { $0 != home && $0.frame.intersects(panel.frame) }
+        if shares, panel.parent == nil {
+            main.addChildWindow(panel, ordered: .above)
+        } else if !shares, let parent = panel.parent {
+            parent.removeChildWindow(panel)
+            panel.orderFront(nil)
+        }
+    }
+
+    /// Places the window once a drag is over.
+    private static func settle() {
+        guard NSEvent.pressedMouseButtons == 0 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { settle() }
+            return
+        }
+        place()
+    }
+
+    private static func watchWindows() {
+        guard !isWatching else { return }
+        isWatching = true
+        let center = NotificationCenter.default
+        // Let go before a drag begins, so the window shows all the way across.
+        center.addObserver(forName: NSWindow.willMoveNotification, object: nil, queue: .main) { note in
+            let window = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let panel = current, window === panel || window === mainWindow else { return }
+                panel.parent?.removeChildWindow(panel)
+                // A click on the title bar alone moves nothing and tells no one.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { settle() }
+            }
+        }
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { note in
+                let window = note.object as? NSWindow
+                MainActor.assumeIsolated {
+                    guard current != nil, window === current || window === mainWindow else { return }
+                    // Later: attaching moves the window, which posts again.
+                    DispatchQueue.main.async { settle() }
+                }
+            }
+        }
     }
 
     static func close(ifFor project: UUID) {

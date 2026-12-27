@@ -3,7 +3,7 @@ import MacPulseCore
 import SwiftUI
 
 enum ProjectSidebarMode: String {
-    case explorer, claude, codex, sourceControl, database, boards
+    case explorer, claude, codex, sourceControl, database, docker, boards
 
     /// The chat app this view lists.
     var chatApp: ChatApp? {
@@ -21,6 +21,7 @@ struct ProjectSidebar: View {
     let project: DevProject
     let onRemoveProject: () -> Void
     @State private var chatReload = 0
+    @State private var dockerReload = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,6 +37,8 @@ struct ProjectSidebar: View {
                     .id(app)
             } else if model.sidebarMode == .database {
                 DatabaseSidebar(model: model, project: project)
+            } else if model.sidebarMode == .docker {
+                DockerSidebar(model: model, project: project, reload: dockerReload).id(project.id)
             } else if model.sidebarMode == .sourceControl, model.directoryErrors[project.path] == nil {
                 SourceControlSidebar(model: model, project: project)
             } else if let error = model.directoryErrors[project.path] {
@@ -54,21 +57,33 @@ struct ProjectSidebar: View {
         .alert(
             "Chuyển vào Thùng rác?",
             isPresented: Binding(
-                get: { model.trashTarget != nil },
-                set: { if !$0 { model.trashTarget = nil } }
+                get: { !model.trashTargets.isEmpty },
+                set: { if !$0 { model.trashTargets = [] } }
             ),
-            presenting: model.trashTarget
-        ) { node in
+            presenting: model.trashTargets
+        ) { nodes in
             Button("Hủy", role: .cancel) {}
-            Button("Chuyển vào Thùng rác", role: .destructive) { model.moveToTrash(node) }
-        } message: { node in
-            let unsaved = model.unsavedPaths(in: project.id)
-                .contains { $0 == node.path || $0.hasPrefix(node.path + "/") }
-            Text((node.isDirectory
-                ? "Thư mục “\(node.name)” và mọi thứ bên trong sẽ được chuyển vào Thùng rác."
-                : "File “\(node.name)” sẽ được chuyển vào Thùng rác.")
-                + (unsaved ? " Thay đổi chưa lưu sẽ mất." : ""))
+            Button("Chuyển vào Thùng rác", role: .destructive) { model.moveToTrash(nodes) }
+        } message: { nodes in
+            Text(trashMessage(nodes))
         }
+    }
+
+    private func trashMessage(_ nodes: [ProjectFileNode]) -> String {
+        let unsaved = model.unsavedPaths(in: project.id).contains { path in
+            nodes.contains { path == $0.path || path.hasPrefix($0.path + "/") }
+        }
+        let what: String
+        if nodes.count == 1, let node = nodes.first {
+            what = node.isDirectory
+                ? "Thư mục “\(node.name)” và mọi thứ bên trong sẽ được chuyển vào Thùng rác."
+                : "File “\(node.name)” sẽ được chuyển vào Thùng rác."
+        } else {
+            let names = nodes.prefix(5).map { "“\($0.name)”" }.joined(separator: ", ")
+            what = "\(nodes.count) mục (\(names)\(nodes.count > 5 ? ", …" : "")) sẽ được chuyển vào Thùng rác"
+                + (nodes.contains(where: \.isDirectory) ? ", cùng mọi thứ trong các thư mục." : ".")
+        }
+        return what + (unsaved ? " Thay đổi chưa lưu sẽ mất." : "")
     }
 
     /// The views on one row. What the selected view can do goes in the header
@@ -78,8 +93,16 @@ struct ProjectSidebar: View {
             modes
             Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 4)
         .padding(.vertical, 6)
+    }
+
+    private var hasActions: Bool {
+        switch model.sidebarMode {
+        case .explorer, .sourceControl, .database, .docker: true
+        case .claude, .codex, .boards: false
+        }
     }
 
     @ViewBuilder
@@ -88,6 +111,7 @@ struct ProjectSidebar: View {
         viewTab("Source Control", icon: "arrow.triangle.branch", shortcut: "⌃⇧G", mode: .sourceControl)
             .overlay(alignment: .topTrailing) { changeBadge }
         viewTab("Database", icon: "cylinder.split.1x2", mode: .database)
+        viewTab("Docker", icon: "shippingbox", mode: .docker)
         viewTab("Công việc", icon: "checklist", mode: .boards)
         viewTab("Claude Code", icon: "sparkles", app: .claude, mode: .claude)
             .overlay { chatBadges(.claude) }
@@ -138,6 +162,11 @@ struct ProjectSidebar: View {
         case .database:
             header("Database") {
                 headerButton("Kết nối mới", icon: "plus") { model.newDatabaseConnection(in: project) }
+            }
+        case .docker:
+            header("Docker") {
+                headerButton("Thêm file Compose", icon: "plus") { model.addComposeFiles(to: project) }
+                headerButton("Làm mới", icon: "arrow.clockwise") { dockerReload += 1 }
             }
         case .claude, .codex, .boards:
             EmptyView()
@@ -222,7 +251,7 @@ struct ProjectSidebar: View {
                         .foregroundStyle(isSelected ? Color.white : Theme.secondaryText)
                 }
             }
-                .frame(width: 30, height: 30)
+                .frame(width: 28, height: 30)
                 .background(
                     isSelected ? Theme.cardBackgroundStrong : .clear,
                     in: RoundedRectangle(cornerRadius: 7)
@@ -261,8 +290,9 @@ struct ProjectSidebar: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     let rows = model.treeRows
+                    let selected = Set(model.selectedPaths)
                     ForEach(rows) { row in
-                        treeRow(row)
+                        treeRow(row, selected: selected)
                         if row.isExpanded {
                             notice(row.node.path, depth: row.depth + 1)
                         }
@@ -305,18 +335,21 @@ struct ProjectSidebar: View {
     }
 
     @ViewBuilder
-    private func treeRow(_ row: ProjectTreeRow) -> some View {
+    private func treeRow(_ row: ProjectTreeRow, selected: Set<String>) -> some View {
         if let edit = model.edit, row.isDraft || edit.kind == .rename(row.node.path) {
             ProjectTreeNameField(model: model, row: row)
                 .id(edit.id)
         } else {
             ProjectTreeRowView(
                 row: row,
-                isSelected: model.selection == row.node.path,
+                isSelected: selected.contains(row.node.path),
                 isFocused: model.focus == .explorer,
                 gitState: model.gitState(of: row.node.path, root: row.root)
             ) {
                 model.focusExplorer()
+                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                    return model.extendSelection(to: row.node.path)
+                }
                 // The second click of a double click keeps the tab.
                 model.activate(row.node, pinned: (NSApp.currentEvent?.clickCount ?? 1) > 1)
             } onDrop: { urls in
@@ -324,8 +357,26 @@ struct ProjectSidebar: View {
                     ? row.node.path
                     : URL(fileURLWithPath: row.node.path).deletingLastPathComponent().path)
             }
-            .contextMenu { menu(for: row) }
+            .contextMenu {
+                if selected.count > 1, selected.contains(row.node.path) {
+                    selectionMenu
+                } else {
+                    menu(for: row)
+                }
+            }
         }
+    }
+
+    /// What can be done with several rows at once.
+    @ViewBuilder
+    private var selectionMenu: some View {
+        Button("Cắt") { model.copySelection(cut: true) }
+        Button("Sao chép") { model.copySelection(cut: false) }
+        Button("Sao chép đường dẫn") {
+            copy(model.selectedPaths.joined(separator: "\n"))
+        }
+        Divider()
+        Button("Chuyển vào Thùng rác", role: .destructive) { model.requestTrashSelection() }
     }
 
     private var addFolderButton: some View {
@@ -369,7 +420,7 @@ struct ProjectSidebar: View {
         }
         if !row.isRoot {
             Divider()
-            Button("Chuyển vào Thùng rác", role: .destructive) { model.trashTarget = node }
+            Button("Chuyển vào Thùng rác", role: .destructive) { model.trashTargets = [node] }
         }
     }
 

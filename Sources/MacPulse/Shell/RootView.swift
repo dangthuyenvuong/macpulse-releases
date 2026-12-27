@@ -22,6 +22,7 @@ struct RootView: View {
         .background(Theme.windowBackground)
         .background(WindowCloseGuard())
         .background(TitleBarDoubleClick())
+        .background(TrafficLights())
         .ignoresSafeArea(.container, edges: .top)
         .tooltipHost()
         .preferredColorScheme(.dark)

@@ -131,6 +131,8 @@ public struct AppState: Codable, Equatable, Sendable {
     public var projects: [String: Project] = [:]
     /// The page each pinned website was on, keyed by its UUID string.
     public var websitePages: [String: URL]?
+    /// The space-erp server boards are linked from, when not the usual one.
+    public var syncServer: URL?
 
     public init() {}
 }

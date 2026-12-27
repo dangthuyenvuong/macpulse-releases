@@ -11,6 +11,10 @@ enum MarkdownStyler {
     /// Where the words of a list line start, after its indentation.
     private static let markerColumn: CGFloat = 24
 
+    static var base: [NSAttributedString.Key: Any] {
+        [.font: body, .foregroundColor: ink, .paragraphStyle: paragraph()]
+    }
+
     static func apply(to textView: MarkdownTextView) {
         guard let storage = textView.textStorage,
               let layout = textView.layoutManager as? MarkdownLayoutManager
@@ -18,13 +22,12 @@ enum MarkdownStyler {
         let text = textView.string
         let lines = MarkdownOutline.lines(of: text)
         textView.lines = lines
+        textView.styledText = text
+        // Before the layout: the empty line at the end is measured with these.
+        textView.typingAttributes = base
 
         var hidden = IndexSet()
         var decorations: [MarkdownLayoutManager.Decoration] = []
-        let base: [NSAttributedString.Key: Any] = [
-            .font: body, .foregroundColor: ink, .paragraphStyle: paragraph(),
-        ]
-
         storage.beginEditing()
         storage.setAttributes(base, range: NSRange(location: 0, length: storage.length))
         for line in lines {
@@ -134,7 +137,6 @@ enum MarkdownStyler {
         let everything = NSRange(location: 0, length: storage.length)
         layout.invalidateGlyphs(forCharacterRange: everything, changeInLength: 0, actualCharacterRange: nil)
         layout.invalidateLayout(forCharacterRange: everything, actualCharacterRange: nil)
-        textView.typingAttributes = base
         textView.needsDisplay = true
     }
 
@@ -188,9 +190,12 @@ final class MarkdownLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         enum Kind { case bullet, checkbox(Bool), quote, divider, code, image(NSImage) }
         let kind: Kind
         let range: NSRange
+        var isImage: Bool { if case .image = kind { true } else { false } }
     }
 
     var hidden = IndexSet()
+    /// What the text view has selected, for tinting pictures.
+    var selection = NSRange()
     var decorations: [Decoration] = []
 
     override init() {
@@ -217,14 +222,27 @@ final class MarkdownLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return range.length
     }
 
+    /// The empty line at the end borrows the style of the line before it while
+    /// the caret is elsewhere, so under a picture it would be as tall as that.
+    override func setExtraLineFragmentRect(
+        _ rect: NSRect, usedRect: NSRect, textContainer container: NSTextContainer
+    ) {
+        var rect = rect, used = usedRect
+        rect.size.height = min(rect.height, 22)
+        used.size.height = min(used.height, 22)
+        super.setExtraLineFragmentRect(rect, usedRect: used, textContainer: container)
+    }
+
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         let shown = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
         let length = textStorage?.length ?? 0
-        for decoration in decorations
-        where NSMaxRange(decoration.range) <= length && NSIntersectionRange(decoration.range, shown).length > 0 {
-            draw(decoration, at: origin)
+        let visible = decorations.filter {
+            NSMaxRange($0.range) <= length && NSIntersectionRange($0.range, shown).length > 0
         }
+        for decoration in visible where !decoration.isImage { draw(decoration, at: origin) }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        // After the selection's highlight, which would cover a picture.
+        for decoration in visible where decoration.isImage { draw(decoration, at: origin) }
     }
 
     private func draw(_ decoration: Decoration, at origin: NSPoint) {
@@ -238,11 +256,14 @@ final class MarkdownLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         switch decoration.kind {
         case .image(let image):
             let scale = min(1, line.height / image.size.height, line.width / image.size.width)
-            image.draw(
-                in: NSRect(x: line.minX + container.lineFragmentPadding, y: line.minY,
-                           width: image.size.width * scale, height: image.size.height * scale),
-                from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
-            )
+            let frame = NSRect(x: line.minX + container.lineFragmentPadding, y: line.minY,
+                               width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            // A selected picture is tinted.
+            if NSIntersectionRange(selection, decoration.range).length > 0 {
+                NSColor.controlAccentColor.withAlphaComponent(0.35).setFill()
+                frame.fill(using: .sourceOver)
+            }
         case .bullet:
             NSColor.white.withAlphaComponent(0.7).setFill()
             NSBezierPath(ovalIn: NSRect(x: box.minX + 5.5, y: box.midY - 2.5, width: 5, height: 5)).fill()

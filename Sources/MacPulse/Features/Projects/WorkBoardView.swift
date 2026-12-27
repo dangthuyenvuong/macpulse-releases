@@ -21,10 +21,6 @@ extension WorkCard.Priority {
     }
 }
 
-extension FormatStyle where Self == Date.FormatStyle {
-    static var vietnamese: Date.FormatStyle { Date.FormatStyle(locale: Locale(identifier: "vi_VN")) }
-}
-
 enum BoardStyle {
     static let accent = Color(red: 0.94, green: 0.06, blue: 0.18)
     static let column = Color.white.opacity(0.033)
@@ -65,15 +61,6 @@ extension WorkBoard.Column.Color {
 }
 
 extension WorkCard {
-    var deadlineColor: Color? {
-        switch deadlineStatus() {
-        case .overdue: Color(red: 0.96, green: 0.25, blue: 0.37)
-        case .today: Color(red: 0.98, green: 0.45, blue: 0.09)
-        case .soon: Color(red: 0.96, green: 0.62, blue: 0.04)
-        case nil: nil
-        }
-    }
-
     var displayTitle: String { title.isEmpty ? "Công việc chưa đặt tên" : title }
 }
 
@@ -99,7 +86,9 @@ struct WorkBoardView: View {
     @State private var hover: UUID?
     @State private var hoverCard: UUID?
     @State private var settingsColumn: UUID?
-    @State private var blocked: WorkBoard.MoveBlock?
+
+    /// The columns of a linked board are those of space-erp, edited there.
+    private var locked: Bool { model.boardSync.isLinked(board.id) }
 
     @discardableResult
     private func change(_ edit: (inout WorkBoard) -> Void) -> Bool {
@@ -124,23 +113,6 @@ struct WorkBoardView: View {
             kanban
         }
         .onAppear { applyDebugHooks() }
-        .alert(
-            "Không chuyển được công việc",
-            isPresented: Binding(get: { blocked != nil }, set: { if !$0 { blocked = nil } }),
-            presenting: blocked
-        ) { _ in
-            Button("Đã hiểu", role: .cancel) {}
-        } message: { block in
-            Text(block.message)
-        }
-        // Columns that archive on a schedule catch up while the board is open.
-        .task(id: board.id) {
-            while !Task.isCancelled {
-                var copy = board
-                if copy.runAutoArchive() { change { $0.runAutoArchive() } }
-                try? await Task.sleep(for: .seconds(60))
-            }
-        }
         .alert(
             naming?.title ?? "",
             isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
@@ -198,13 +170,8 @@ struct WorkBoardView: View {
                     ForEach(board.columns) { column in
                         let items = board.ordered(shown, in: column)
                         let tint = column.color.flatMap { $0 == .gray ? nil : $0.swatch.opacity(0.1) }
-                        Group {
-                            if column.collapsed == true {
-                                collapsedLane(column, count: items.count)
-                            } else {
-                                lane(column, items: items).frame(width: BoardStyle.columnWidth, height: height)
-                            }
-                        }
+                        lane(column, items: items)
+                        .frame(width: BoardStyle.columnWidth, height: height)
                         .background(tint ?? BoardStyle.column, in: RoundedRectangle(cornerRadius: 12))
                         .overlay {
                             if hover == column.id {
@@ -217,7 +184,7 @@ struct WorkBoardView: View {
                             if active { hover = column.id } else if hover == column.id { hover = nil }
                         }
                     }
-                    addColumnButton
+                    if !locked { addColumnButton }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
@@ -232,13 +199,10 @@ struct WorkBoardView: View {
         guard let value = values.first else { return false }
         if value.hasPrefix("column:") {
             guard let id = UUID(uuidString: String(value.dropFirst(7))) else { return false }
-            return change { $0.moveColumn(id, onto: column.id) }
+            return !locked && change { $0.moveColumn(id, onto: column.id) }
         }
         guard let id = UUID(uuidString: value), board.cards.contains(where: { $0.id == id }) else { return false }
-        var block: WorkBoard.MoveBlock?
-        let saved = change { block = $0.move(id, to: column.id, before: target) }
-        blocked = block
-        return saved && block == nil
+        return change { $0.move(id, to: column.id, before: target) }
     }
 
     private var addColumnButton: some View {
@@ -254,12 +218,6 @@ struct WorkBoardView: View {
         .buttonStyle(.plain)
     }
 
-    private func setCollapsed(_ id: UUID, _ value: Bool) {
-        change { board in
-            if let i = board.columns.firstIndex(where: { $0.id == id }) { board.columns[i].collapsed = value }
-        }
-    }
-
     private func countBadge(_ count: Int) -> some View {
         Text("\(count)")
             .font(.system(size: 11, weight: .semibold).monospacedDigit())
@@ -268,38 +226,12 @@ struct WorkBoardView: View {
             .background(Color.black.opacity(0.25), in: Capsule())
     }
 
-    private func collapsedLane(_ column: WorkBoard.Column, count: Int) -> some View {
-        Button { setCollapsed(column.id, false) } label: {
-            VStack(spacing: 12) {
-                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Theme.secondaryText)
-                countBadge(count)
-                Text(column.name)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .rotationEffect(.degrees(90))
-                    .frame(width: 20, height: 160)
-            }
-            .padding(.vertical, 12)
-            .frame(width: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .draggable("column:\(column.id.uuidString)")
-        .tooltip("Mở rộng cột")
-    }
-
     private func lane(_ column: WorkBoard.Column, items: [WorkCard]) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 Text(column.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 4)
                 countBadge(items.count)
-                IconButton(title: "Thu gọn cột", icon: "chevron.left.forwardslash.chevron.right", iconSize: 10) {
-                    setCollapsed(column.id, true)
-                }
                 IconButton(
                     title: "Cài đặt cột", icon: "ellipsis", iconSize: 12,
                     isActive: settingsColumn == column.id
@@ -314,14 +246,16 @@ struct WorkBoardView: View {
             .padding(.trailing, 8)
             .frame(height: 40)
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { ask(.column(column.id), current: column.name) }
+            .onTapGesture(count: 2) { if !locked { ask(.column(column.id), current: column.name) } }
             .draggable("column:\(column.id.uuidString)") {
                 Text(column.name).font(.system(size: 13, weight: .semibold))
                     .padding(10)
                     .frame(width: BoardStyle.columnWidth, alignment: .leading)
                     .background(Theme.sidebarBackground, in: RoundedRectangle(cornerRadius: 10))
             }
-            .contextMenu { columnActions(column) }
+            .overlay {
+                RightClickArea { settingsColumn = column.id }
+            }
 
             if items.isEmpty {
                 Text("Chưa có công việc")
@@ -352,21 +286,6 @@ struct WorkBoardView: View {
         .onTapGesture(count: 2) { open(WorkCard(columnID: column.id)) }
     }
 
-    @ViewBuilder
-    private func columnActions(_ column: WorkBoard.Column) -> some View {
-        Button("Thêm công việc") { open(WorkCard(columnID: column.id)) }
-        Button("Đổi tên cột…") { ask(.column(column.id), current: column.name) }
-        Button("Cài đặt cột…") { settingsColumn = column.id }
-        Divider()
-        Button("Chuyển sang trái") { change { $0.shiftColumn(column.id, by: -1) } }
-            .disabled(board.columns.first?.id == column.id)
-        Button("Chuyển sang phải") { change { $0.shiftColumn(column.id, by: 1) } }
-            .disabled(board.columns.last?.id == column.id)
-        Divider()
-        Button("Xóa cột…", role: .destructive) { deletingColumn = column }
-            .disabled(board.columns.count < 2)
-    }
-
     private func edit(_ id: UUID, _ body: (inout WorkBoard.Column) -> Void) {
         change { board in
             if let i = board.columns.firstIndex(where: { $0.id == id }) { body(&board.columns[i]) }
@@ -377,6 +296,7 @@ struct WorkBoardView: View {
         WorkColumnSettings(
             column: column,
             canDelete: board.columns.count > 1,
+            locked: locked,
             edit: { body in edit(column.id, body) },
             onRename: {
                 settingsColumn = nil
@@ -408,7 +328,7 @@ struct WorkBoardView: View {
 
     // Not a button: a button takes the drag for itself.
     private func cardView(_ card: WorkCard, column: WorkBoard.Column) -> some View {
-        WorkCardTile(card: card, hidesDeadline: column.hideDeadline == true)
+        WorkCardTile(card: card)
             .overlay(alignment: .top) {
                 if hoverCard == card.id {
                     Capsule().fill(BoardStyle.accent).frame(height: 2).offset(y: -5)
@@ -418,7 +338,7 @@ struct WorkBoardView: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { open(card) }
             .draggable(card.id.uuidString) {
-                WorkCardTile(card: card, hidesDeadline: false)
+                WorkCardTile(card: card)
                     .frame(width: BoardStyle.columnWidth - 16)
             }
             .dropDestination(for: String.self) { values, _ in
@@ -450,18 +370,8 @@ struct WorkBoardView: View {
 
 }
 
-extension WorkBoard.MoveBlock {
-    var message: String {
-        switch self {
-        case .unfinishedChecklist: "Cột này yêu cầu hoàn thành hết việc con trước khi chuyển vào."
-        case .assigneeBusy(let name): "“\(name)” đã có một công việc trong cột này."
-        }
-    }
-}
-
 struct WorkCardTile: View {
     let card: WorkCard
-    let hidesDeadline: Bool
     @State private var isHovered = false
 
     var body: some View {
@@ -491,13 +401,7 @@ struct WorkCardTile: View {
                 if card.todos.total > 0 {
                     Label("\(card.todos.done)/\(card.todos.total)", systemImage: "checklist")
                 }
-                if card.isTiming { Image(systemName: "timer").foregroundStyle(BoardStyle.accent) }
                 Spacer(minLength: 0)
-                if let due = card.due, !hidesDeadline {
-                    Label(due.formatted(.vietnamese.day(.twoDigits).month(.twoDigits)), systemImage: "calendar")
-                        .foregroundStyle(card.percent == 100 ? Theme.secondaryText : card.deadlineColor ?? Theme.secondaryText)
-                }
-                if !card.assignee.isEmpty { WorkAvatar(name: card.assignee) }
             }
             .font(.system(size: 11))
             .foregroundStyle(Theme.secondaryText)

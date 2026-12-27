@@ -78,8 +78,9 @@ enum RailSelection: Hashable {
 
 /// The application rail: one icon per screen with its name below.
 struct SidebarView: View {
-    /// Just wide enough for the window's traffic lights.
-    static let width: CGFloat = 68
+    /// Just wide enough for the window's traffic lights, moved closer together
+    /// by `TrafficLights`.
+    static let width: CGFloat = 56
 
     @Binding var selection: RailSelection
     private let websites = WebsitesModel.shared
@@ -155,19 +156,13 @@ struct SidebarView: View {
                 isActive: isShowingCreate
             ) { isShowingCreate.toggle() }
             .popover(isPresented: $isShowingCreate, arrowEdge: .trailing) {
-                CreateMenu(
-                    onWebsite: {
-                        isShowingCreate = false
-                        AddWebsiteWindow.show { website in
-                            websites.add(website)
-                            selection = .website(website.id)
-                        }
-                    },
-                    onWorkManagement: {
-                        isShowingCreate = false
-                        selection = .website(websites.addPreset(.workManagement))
+                CreateMenu {
+                    isShowingCreate = false
+                    AddWebsiteWindow.show { website in
+                        websites.add(website)
+                        selection = .website(website.id)
                     }
-                )
+                }
             }
             .padding(.bottom, 12)
         }
@@ -194,7 +189,6 @@ struct SidebarView: View {
 
 private struct CreateMenu: View {
     let onWebsite: () -> Void
-    let onWorkManagement: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -209,13 +203,6 @@ private struct CreateMenu: View {
                     icon: "globe",
                     color: Theme.iconBlue,
                     action: onWebsite
-                )
-                CreateMenuRow(
-                    title: Website.workManagement.name,
-                    detail: "SpaceDev ERP, đăng nhập Google qua trình duyệt",
-                    icon: "checklist",
-                    color: .green,
-                    action: onWorkManagement
                 )
             }
         }
@@ -292,11 +279,13 @@ private struct SidebarRailButton<Icon: View>: View {
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(isSelected ? Color.white : Theme.secondaryText)
                     .multilineTextAlignment(.center)
-                    .lineLimit(2)
+                    // A single long word shrinks rather than breaking.
+                    .lineLimit(title.contains(" ") ? 2 : 1)
+                    .minimumScaleFactor(0.8)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 5)
-            .frame(width: 60)
+            .frame(width: 52)
             .background {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .fill(isSelected ? Theme.selection : isHovered ? Theme.cardBackground : .clear)

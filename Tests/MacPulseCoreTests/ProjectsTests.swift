@@ -123,6 +123,11 @@ struct ProjectFilesTests {
         #expect(ProjectFiles.read(text) == .text("xin chào"))
         #expect(ProjectFiles.read(binary) == .binary)
         #expect(ProjectFiles.read(text, maxBytes: 2) == .tooLarge(bytes: 9))
+        let large = String(repeating: "a", count: ProjectFiles.maxEditableBytes * 3)
+        try ProjectFiles.write(large, to: text)
+        #expect(ProjectFiles.read(text) == .text(large))
+        try ProjectFiles.write(String(repeating: "a", count: ProjectFiles.maxTextBytes + 1), to: text)
+        #expect(ProjectFiles.read(text) == .tooLarge(bytes: ProjectFiles.maxTextBytes + 1))
         guard case .unreadable = ProjectFiles.read(root.appendingPathComponent("none")) else {
             Issue.record("A missing file should be unreadable")
             return

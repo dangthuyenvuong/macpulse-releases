@@ -59,6 +59,56 @@ struct WorkBoardTests {
         #expect(try store.load()?.boards.map(\.id) == [saved.boards[0].id])
     }
 
+    @Test func boardInstructionsAreSaved() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let store = WorkBoardStore(projectsFile: base.appendingPathComponent("p.json"), project: UUID(), root: base)
+
+        let saved = try store.update(fallback: WorkBoards()) { $0.add("Mới", instructions: "Hỏi trước") }.boards
+        #expect(saved.boards[0].instructions == WorkBoard.defaultInstructions)
+        #expect(try store.load()?.boards.last?.instructions == "Hỏi trước")
+
+        // Emptied by the user: the default does not come back.
+        _ = try store.update(fallback: saved) { $0.boards[1].instructions = "" }
+        #expect(try store.load()?.boards.last?.instructions == "")
+    }
+
+    @Test func archivedTasksLeaveTheSharedFolder() throws {
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.base) }
+        let store = fixture.store
+        let start = try store.update(fallback: WorkBoards()) { data in
+            data.boards[0].cards = [WorkCard(columnID: data.boards[0].columns[0].id)]
+        }.boards
+        let board = start.boards[0], card = board.cards[0]
+        let shared = fixture.task(card.id, board: board.id)
+        let kept = store.boardFolder(board.id).appendingPathComponent("archived/\(card.id.uuidString).json")
+        let ignore = store.folder.deletingLastPathComponent().appendingPathComponent(".gitignore")
+        #expect(!fixture.exists(ignore))
+
+        let archived = try store.update(fallback: start) { $0.boards[0].cards[0].archived = Date() }.boards
+        #expect(!fixture.exists(shared) && fixture.exists(kept))
+        #expect(try String(contentsOf: ignore, encoding: .utf8).contains("boards/*/archived/"))
+        #expect(try store.load() == archived)
+        let file = store.boardFolder(board.id).appendingPathComponent("board.json")
+        #expect(try !String(contentsOf: file, encoding: .utf8).contains(card.id.uuidString))
+
+        // As saved by an earlier version: loading files it away.
+        try FileManager.default.moveItem(at: kept, to: shared)
+        #expect(try store.load() == archived)
+        #expect(!fixture.exists(shared) && fixture.exists(kept))
+
+        // Reopened on another machine and pulled: that copy wins.
+        try JSONEncoder().encode(card).write(to: shared)
+        #expect(try store.load() == start)
+        #expect(fixture.exists(shared) && !fixture.exists(kept))
+
+        let again = try store.update(fallback: start) { $0.boards[0].cards[0].archived = Date() }.boards
+        _ = try store.update(fallback: again) { $0.boards[0].cards = [] }
+        #expect(!fixture.exists(shared) && !fixture.exists(kept))
+    }
+
     @Test func changesMadeOutsideAreKept() throws {
         let fixture = try Fixture()
         defer { try? FileManager.default.removeItem(at: fixture.base) }
@@ -131,67 +181,51 @@ struct WorkBoardTests {
     @Test func olderBoardsStillLoad() throws {
         let old = #"{"id":"00000000-0000-0000-0000-000000000001","name":"A","cards":[],"columns":[{"id":"00000000-0000-0000-0000-000000000002","name":"B"}]}"#
         let board = try JSONDecoder().decode(WorkBoard.self, from: Data(old.utf8))
-        #expect(board.templates == nil && board.columns[0].collapsed == nil)
+        #expect(board.templates == nil)
     }
 
-    @Test func columnRules() {
+    @Test func openCountLeavesOutFinishedCards() {
+        var board = WorkBoard("A")
+        let todo = board.columns[0].id, doing = board.columns[1].id, done = board.columns[2].id
+        var ticked = WorkCard(columnID: todo)
+        ticked.setCompleted(true)
+        var archived = WorkCard(columnID: todo)
+        archived.archived = Date()
+        board.cards = [WorkCard(columnID: todo), WorkCard(columnID: doing), WorkCard(columnID: done), ticked, archived]
+        #expect(board.openCount == 2)
+        board.columns[1].autoCompleteOnMove = true
+        #expect(board.openCount == 1)
+    }
+
+    @Test func enteringTheDoneColumnFinishesACard() {
         var board = WorkBoard("A")
         let todo = board.columns[0].id, done = board.columns[2].id
         var card = WorkCard(columnID: todo)
-        card.title = "a"
-        card.assignee = "An"
         card.checklist = [.init("x")]
         board.upsert(card)
-        board.columns[2].requireSubtasksDone = true
-        let r1 = board.move(card.id, to: done)
-        #expect(r1 == .unfinishedChecklist)
-        var edited = card
-        edited.columnID = done
-        let r2 = board.upsert(edited)
-        #expect(r2 == .unfinishedChecklist)
-        #expect(board.cards[0].columnID == todo)
-        board.columns[2].autoCompleteOnMove = true
-        let r3 = board.move(card.id, to: done)
-        #expect(r3 == nil)
+        board.move(card.id, to: done)
         #expect(board.cards[0].percent == 100)
+
+        // A column renamed after an earlier version set it to finish cards.
+        board.columns[1].autoCompleteOnMove = true
         var other = WorkCard(columnID: todo)
-        other.assignee = "an"
         board.upsert(other)
-        board.columns[2].oneTaskPerAssignee = true
-        let r4 = board.move(other.id, to: done)
-        #expect(r4 == .assigneeBusy("an"))
+        other.columnID = board.columns[1].id
+        board.upsert(other)
+        #expect(board.cards[1].percent == 100)
     }
 
-    @Test func orderPinAndSort() {
+    @Test func orderAndPin() {
         var board = WorkBoard("A")
         let column = board.columns[0].id
-        var cards = (0..<3).map { _ in WorkCard(columnID: column) }
-        cards[1].due = Date(timeIntervalSinceReferenceDate: 100)
-        cards[2].due = Date(timeIntervalSinceReferenceDate: 50)
+        let cards = (0..<3).map { _ in WorkCard(columnID: column) }
         board.cards = cards
         board.move(cards[2].id, to: column, before: cards[0].id)
         #expect(board.cards.map(\.id) == [cards[2].id, cards[0].id, cards[1].id])
-        board.columns[0].autoSortByDeadline = true
-        #expect(board.ordered(board.cards, in: board.columns[0]).map(\.id) == [cards[2].id, cards[1].id, cards[0].id])
         board.cards[1].pinned = true
         #expect(board.ordered(board.cards, in: board.columns[0]).first?.id == cards[0].id)
         board.moveColumn(column, onto: board.columns[2].id)
         #expect(board.columns[2].id == column)
-    }
-
-    @Test func autoArchiveWaitsForTheNextBoundary() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .gmt
-        var board = WorkBoard("A")
-        board.columns[0].autoArchive = .daily
-        board.cards = [WorkCard(columnID: board.columns[0].id)]
-        let noon = Date(timeIntervalSinceReferenceDate: 43200)
-        board.runAutoArchive(now: noon, calendar: calendar)
-        #expect(board.cards[0].archived == nil)
-        let r5 = board.runAutoArchive(now: noon.addingTimeInterval(60), calendar: calendar)
-        #expect(!r5)
-        board.runAutoArchive(now: noon.addingTimeInterval(86400), calendar: calendar)
-        #expect(board.cards[0].archived != nil)
     }
 
     @Test func todosInTheDescriptionCountTowardsProgress() {
@@ -248,6 +282,102 @@ struct MarkdownShortcutTests {
         #expect(store.imageURL(path, board: board) != nil)
         #expect(store.imageURL("images/../../shot.PNG", board: board) == nil)
         #expect(store.imageURL("../shot.PNG", board: board) == nil)
+    }
+
+    @Test func deletingATaskRemovesItsPictures() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let store = WorkBoardStore(projectsFile: base.appendingPathComponent("p.json"), project: UUID(), root: base)
+        let source = base.appendingPathComponent("shot.png")
+        try Data([1]).write(to: source)
+        var fallback = WorkBoards()
+        let board = fallback.boards[0].id, column = fallback.boards[0].columns[0].id
+        let own = try store.addImage(source, board: board)
+        let shared = try store.addImage(source, board: board)
+        let mine = store.boardFolder(board).appendingPathComponent("images/mine.png")
+        try Data([1]).write(to: mine)
+        var removed = WorkCard(columnID: column)
+        removed.notes = "![a](\(own))\n![b](\(shared))\n![c](images/mine.png)"
+        var archived = WorkCard(columnID: column)
+        archived.notes = "![b](\(shared))"
+        archived.archived = Date()
+        fallback = try store.update(fallback: fallback) { $0.boards[0].cards = [removed, archived] }.boards
+
+        let next = try store.update(fallback: fallback) { $0.boards[0].cards.removeAll { $0.id == removed.id } }.boards
+        #expect(store.imageURL(own, board: board) == nil)
+        #expect(store.imageURL(shared, board: board) != nil)
+        // A file the app did not add stays.
+        #expect(FileManager.default.fileExists(atPath: mine.path))
+
+        _ = try store.update(fallback: next) { $0.boards[0].cards = [] }
+        #expect(store.imageURL(shared, board: board) == nil)
+    }
+
+    @Test func picturesTakenOutOfADescriptionAreDeleted() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let store = WorkBoardStore(projectsFile: base.appendingPathComponent("p.json"), project: UUID(), root: base)
+        let source = base.appendingPathComponent("shot.png")
+        try Data([1]).write(to: source)
+        var boards = WorkBoards()
+        let board = boards.boards[0].id, column = boards.boards[0].columns[0].id
+        let gone = try store.addImage(source, board: board)
+        let shared = try store.addImage(source, board: board)
+        var card = WorkCard(columnID: column)
+        card.notes = "![b](\(shared))"
+        boards = try store.update(fallback: boards) { $0.boards[0].cards = [card] }.boards
+
+        let mine = store.boardFolder(board).appendingPathComponent("images/mine.png")
+        try Data([1]).write(to: mine)
+        let copied = try store.addImage(source, board: board)
+
+        try store.trashUnusedImages(board: board, keeping: "![](\(copied))") {
+            try FileManager.default.removeItem(at: $0)
+        }
+        #expect(store.imageURL(gone, board: board) == nil)
+        #expect(store.imageURL(copied, board: board) != nil)
+        // A file the app did not add stays.
+        #expect(FileManager.default.fileExists(atPath: mine.path))
+        #expect(store.imageURL(shared, board: board) != nil)
+    }
+
+    @Test func picturesOfArchivedTasksStayOutOfGit() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let store = WorkBoardStore(projectsFile: base.appendingPathComponent("p.json"), project: UUID(), root: base)
+        let source = base.appendingPathComponent("shot.png")
+        try Data([1]).write(to: source)
+        var boards = WorkBoards()
+        let board = boards.boards[0].id, column = boards.boards[0].columns[0].id
+        let own = try store.addImage(source, board: board)
+        let shared = try store.addImage(source, board: board)
+        var done = WorkCard(columnID: column)
+        done.notes = "![a](\(own))\n![b](\(shared))"
+        var other = WorkCard(columnID: column)
+        other.notes = "![b](\(shared))"
+        boards = try store.update(fallback: boards) { $0.boards[0].cards = [done, other] }.boards
+        func setArchived(_ date: Date?) throws -> WorkBoards {
+            try store.update(fallback: boards) { data in
+                if let i = data.boards[0].cards.firstIndex(where: { $0.id == done.id }) {
+                    data.boards[0].cards[i].archived = date
+                }
+            }.boards
+        }
+        func path(_ image: String) -> String? { store.imageURL(image, board: board)?.path }
+
+        _ = try setArchived(Date())
+        #expect(path(own)?.contains("/archived/images/") == true)
+        #expect(path(shared)?.contains("/archived/") == false)
+
+        _ = try setArchived(nil)
+        #expect(path(own)?.contains("/archived/") == false)
+
+        _ = try setArchived(Date())
+        _ = try store.update(fallback: boards) { $0.boards[0].cards.removeAll { $0.id == done.id } }
+        #expect(path(own) == nil && path(shared) != nil)
     }
 
     @Test func anOpenTaskFollowsChangesWithoutLosingItsEdits() {

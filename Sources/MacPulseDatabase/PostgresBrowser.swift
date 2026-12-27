@@ -1,6 +1,8 @@
 import Foundation
 import Logging
 import MacPulseCore
+import NIOCore
+import NIOPosix
 import NIOSSL
 import PostgresNIO
 
@@ -85,7 +87,10 @@ public enum PostgresBrowser {
                 tls: try tls(connection.sslMode)
             )
             configuration.options.connectTimeout = .seconds(10)
+            // The default event loops (Network.framework) sit on a refused connection until the
+            // timeout; the POSIX ones report it at once.
             let session = try await PostgresConnection.connect(
+                on: MultiThreadedEventLoopGroup.singleton.any(),
                 configuration: configuration, id: 1, logger: logger
             )
             do {
@@ -98,6 +103,8 @@ public enum PostgresBrowser {
             }
         } catch let error as DatabaseError {
             throw error
+        } catch let error as PSQLError where error.code == .connectionError {
+            throw DatabaseError(message: unreachable(connection, cause: error.underlying))
         } catch {
             throw DatabaseError(message: message(for: error))
         }
@@ -111,13 +118,30 @@ public enum PostgresBrowser {
         return mode == .prefer ? .prefer(context) : .require(context)
     }
 
+    /// One line saying why the server could not be reached.
+    private static func unreachable(_ connection: DatabaseConnection, cause: (any Error)?) -> String {
+        let address = "\(connection.host):\(connection.port)"
+        if case .connectTimeout = cause as? ChannelError {
+            return "\(address) không phản hồi sau 10 giây."
+        }
+        if let failed = cause as? NIOConnectionError {
+            guard let code = (failed.connectionErrors.last?.error as? IOError)?.errnoCode else {
+                return failed.connectionErrors.isEmpty
+                    ? "Không tìm thấy host “\(connection.host)”."
+                    : "Không kết nối được tới \(address)."
+            }
+            return code == ECONNREFUSED
+                ? "\(address) từ chối kết nối: không có server nào đang chạy ở cổng này."
+                : "Không kết nối được tới \(address): \(String(cString: strerror(code)))."
+        }
+        return "Không kết nối được tới \(address)."
+    }
+
     static func message(for error: any Error) -> String {
         // PostgresNIO hides details in `description` on purpose.
         guard let error = error as? PSQLError else { return error.localizedDescription }
         if let text = error.serverInfo?[.message] { return text }
         switch error.code {
-        case .connectionError:
-            return "Không kết nối được tới server. Kiểm tra host, port và server đã chạy chưa."
         case .sslUnsupported: return "Server không hỗ trợ SSL."
         case .authMechanismRequiresPassword: return "Server yêu cầu mật khẩu."
         case .unsupportedAuthMechanism: return "Kiểu xác thực của server chưa được hỗ trợ."

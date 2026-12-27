@@ -2,7 +2,7 @@ import AppKit
 import MacPulseCore
 import SwiftUI
 
-/// The task dialog: properties, checklist and description. Changes are saved as they are made; a new card
+/// The task dialog: status, priority, checklist and description. Changes are saved as they are made; a new card
 /// left empty is never stored.
 struct WorkCardEditor: View {
     let board: WorkBoard
@@ -13,30 +13,12 @@ struct WorkCardEditor: View {
 
     @State private var card: WorkCard
     @State private var discarded = false
-    @State private var showingDates = false
     @State private var showingProgress = false
     @State private var deleting = false
-    @State private var blocked: WorkBoard.MoveBlock?
     @State private var saveFailed = false
     @FocusState private var titleFocused: Bool
     @FocusState private var focusedItem: UUID?
-    /// Optional fields added with "Thêm field" but not filled in yet.
-    @State private var added: Set<Field> = []
-    @State private var choosingAssignee = false
     @State private var choosingStatus = false
-    @State private var choosingField = false
-
-    private enum Field: String, CaseIterable {
-        case priority = "Ưu tiên", checklist = "Việc con", time = "Thời gian làm"
-
-        var icon: String {
-            switch self {
-            case .priority: "flag"
-            case .checklist: "checklist"
-            case .time: "timer"
-            }
-        }
-    }
 
     init(card: WorkCard, board: WorkBoard, blocks: MarkdownBlockSupport?,
          change: @escaping ((inout WorkBoard) -> Void) -> Bool, close: @escaping () -> Void) {
@@ -61,22 +43,23 @@ struct WorkCardEditor: View {
     private func content(height: CGFloat) -> some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                header
+                header.padding(.horizontal, 28)
                 if saveFailed {
                     Text("Chưa lưu được").font(.caption).foregroundStyle(Theme.yellow)
                 }
+                // One scrollbar, at the window's edge, for everything below the title.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if card.archived != nil { archivedBanner }
                         properties
                         Divider().padding(.top, 24).padding(.bottom, 12)
-                        if shows(.checklist) { checklist.padding(.bottom, 8) }
+                        if hasChecklist { checklist.padding(.bottom, 8) }
                         description(height: max(240, height - 380))
                     }
+                    .padding(.horizontal, 28)
                     .padding(.bottom, 20)
                 }
             }
-            .padding(.horizontal, 28)
             .padding(.top, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -96,10 +79,10 @@ struct WorkCardEditor: View {
             if !Task.isCancelled { save() }
         }
         .onChange(of: card.columnID) { save() }
-        .onDisappear { save() }
+        .onDisappear { closing() }
         // Closing the window or quitting must not lose the last words typed.
-        .onReceive(NotificationCenter.default.publisher(for: .workCardWillClose)) { _ in save() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in save() }
+        .onReceive(NotificationCenter.default.publisher(for: .workCardWillClose)) { _ in closing() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in closing() }
         // The board stays usable beside this window, and git may change it too.
         .onChange(of: stored) { old, new in
             guard let old else { return }
@@ -112,13 +95,6 @@ struct WorkCardEditor: View {
                 if change({ $0.cards.removeAll { $0.id == id } }) { finish() }
             }
         }
-        .alert(
-            "Không chuyển được công việc",
-            isPresented: Binding(get: { blocked != nil }, set: { if !$0 { blocked = nil } }),
-            presenting: blocked
-        ) { _ in
-            Button("Đã hiểu", role: .cancel) {}
-        } message: { Text($0.message) }
     }
 
     private func save() {
@@ -136,23 +112,27 @@ struct WorkCardEditor: View {
         } else if next.isBlank {
             return
         }
-        var block: WorkBoard.MoveBlock?
         var result: WorkCard?
         let moved = stored.map { $0.columnID != next.columnID } ?? false
         saveFailed = !change {
-            block = $0.upsert(next)
+            $0.upsert(next)
             result = $0.cards.first { $0.id == next.id }
         }
         guard !saveFailed, let result else { return }
         card.history = result.history
-        // A column can change the card: one that was refused, or one that completes it.
-        if let block {
-            blocked = block
-            card.columnID = result.columnID
-        } else if moved {
+        // The column a card enters may complete it.
+        if moved {
             card.progress = result.progress
             card.checklist = result.checklist
         }
+    }
+
+    /// Pictures are only cleared out once undo can no longer bring them back. One
+    /// whose line is on the clipboard may still be pasted into another task.
+    private func closing() {
+        save()
+        guard !saveFailed else { return }
+        blocks?.discardUnused(NSPasteboard.general.string(forType: .string) ?? "")
     }
 
     /// Closes without saving again, for a card that has just been removed.
@@ -255,62 +235,11 @@ struct WorkCardEditor: View {
 
     // MARK: - Properties
 
-    private func shows(_ field: Field) -> Bool {
-        if added.contains(field) { return true }
-        switch field {
-        case .priority: return card.priority != .normal
-        case .checklist: return hasChecklist
-        case .time: return column?.allowTimeTracking == true || card.seconds() > 0
-        }
-    }
-
     private var properties: some View {
-        let hidden = Field.allCases.filter { !shows($0) }
-        return VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
             row("Người tạo", "person") {
                 WorkAvatar(name: NSFullUserName(), side: 30)
                 Text(NSFullUserName())
-            }
-            row("Thời gian", "calendar") {
-                Button { showingDates = true } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar")
-                        Text(dateText)
-                    }
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(card.schedule == nil ? Theme.secondaryText : Color.white)
-                    .padding(.horizontal, 14)
-                    .frame(height: 34)
-                    .background(Theme.cardBackgroundStrong, in: RoundedRectangle(cornerRadius: 8))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .popover(isPresented: $showingDates, arrowEdge: .bottom) { datePopover }
-                if let days = duration, days > 1 {
-                    Text("\(days) ngày").foregroundStyle(Theme.secondaryText)
-                }
-                if card.percent < 100, let color = card.deadlineColor {
-                    Text(card.deadlineStatus() == .overdue ? "Quá hạn" : card.deadlineStatus() == .today ? "Hôm nay" : "Sắp đến hạn")
-                        .foregroundStyle(color)
-                }
-            }
-            row("Người phụ trách", "person.2") {
-                Button { choosingAssignee = true } label: {
-                    HStack(spacing: 8) {
-                        if card.assignee.isEmpty {
-                            Image(systemName: "eye.slash")
-                            Text("Chưa gán")
-                        } else {
-                            WorkAvatar(name: card.assignee, side: 24)
-                            Text(card.assignee).foregroundStyle(Color.white)
-                        }
-                    }
-                    .foregroundStyle(Theme.secondaryText)
-                    .frame(minHeight: 30)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .popover(isPresented: $choosingAssignee, arrowEdge: .bottom) { assigneePicker }
             }
             row("Trạng thái", "circle.circle") {
                 let tint = column?.color.flatMap { $0 == .gray ? nil : $0.swatch }
@@ -338,70 +267,14 @@ struct WorkCardEditor: View {
                     .frame(width: 200)
                 }
             }
-            if shows(.priority) {
-                row(Field.priority.rawValue, Field.priority.icon) {
-                    Picker("Ưu tiên", selection: $card.priority) {
-                        ForEach(WorkCard.Priority.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .labelsHidden().fixedSize()
+            row("Ưu tiên", "flag") {
+                Picker("Ưu tiên", selection: $card.priority) {
+                    ForEach(WorkCard.Priority.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-            }
-            if shows(.time) {
-                row(Field.time.rawValue, Field.time.icon) {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        let total = card.seconds(at: context.date)
-                        Text(String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60))
-                            .monospacedDigit()
-                    }
-                    Button(card.isTiming ? "Dừng" : "Bắt đầu") { card.toggleTimer() }
-                }
-            }
-            // Time is only tracked in the columns that allow it.
-            if hidden.contains(where: { $0 != .time }) {
-                Button { choosingField = true } label: {
-                    Label("Thêm field", systemImage: "plus")
-                        .foregroundStyle(Theme.secondaryText)
-                        .frame(height: 30)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .popover(isPresented: $choosingField, arrowEdge: .bottom) {
-                    VStack(spacing: 2) {
-                        ForEach(hidden.filter { $0 != .time }, id: \.self) { field in
-                            WorkMenuRow(title: field.rawValue, icon: field.icon) {
-                                choosingField = false
-                                added.insert(field)
-                                if field == .checklist { addItem(after: nil) }
-                            }
-                        }
-                    }
-                    .padding(6)
-                    .frame(width: 180)
-                }
+                .labelsHidden().fixedSize()
             }
         }
         .font(.system(size: 13))
-    }
-
-    private var assigneePicker: some View {
-        let people = Set([NSFullUserName()] + board.cards.map(\.assignee).filter { !$0.isEmpty }).sorted()
-        return VStack(alignment: .leading, spacing: 4) {
-            TextField("Tên người phụ trách", text: $card.assignee)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { choosingAssignee = false }
-            WorkMenuRow(title: "Chưa gán", icon: "eye.slash") {
-                card.assignee = ""
-                choosingAssignee = false
-            }
-            ForEach(people, id: \.self) { name in
-                WorkMenuRow(title: name, icon: "person") {
-                    card.assignee = name
-                    choosingAssignee = false
-                }
-            }
-        }
-        .padding(8)
-        .frame(width: 240)
     }
 
     private func row(_ title: String, _ icon: String, @ViewBuilder content: () -> some View) -> some View {
@@ -416,60 +289,6 @@ struct WorkCardEditor: View {
             Spacer(minLength: 0)
         }
         .frame(minHeight: 36)
-    }
-
-    private var dateText: String {
-        guard let range = card.schedule else { return "Chọn khoảng ngày" }
-        let style = Date.FormatStyle.vietnamese.day(.twoDigits).month(.twoDigits).year()
-        let first = range.lowerBound.formatted(style), last = range.upperBound.formatted(style)
-        return first == last ? first : "\(first) → \(last)"
-    }
-
-    private var duration: Int? {
-        guard let range = card.schedule else { return nil }
-        let calendar = Calendar.current
-        return calendar.dateComponents(
-            [.day], from: calendar.startOfDay(for: range.lowerBound), to: calendar.startOfDay(for: range.upperBound)
-        ).day.map { $0 + 1 }
-    }
-
-    private var datePopover: some View {
-        let today = Calendar.current.startOfDay(for: Date())
-        let start = Binding(get: { card.start ?? card.due ?? today }, set: { value in
-            card.start = Calendar.current.startOfDay(for: value)
-            if (card.due ?? value) < value { card.due = card.start }
-            if card.due == nil { card.due = card.start }
-        })
-        let due = Binding(get: { card.due ?? card.start ?? today }, set: { value in
-            card.due = Calendar.current.startOfDay(for: value)
-            if let first = card.start, first > value { card.start = card.due }
-        })
-        return VStack(spacing: 10) {
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading) {
-                    Text("Bắt đầu").font(.caption)
-                    DatePicker("Bắt đầu", selection: start, displayedComponents: .date)
-                }
-                VStack(alignment: .leading) {
-                    Text("Hạn chót").font(.caption)
-                    DatePicker("Hạn chót", selection: due, displayedComponents: .date)
-                }
-            }
-            .datePickerStyle(.graphical)
-            .labelsHidden()
-            HStack {
-                Button("Xóa ngày") {
-                    card.start = nil
-                    card.due = nil
-                    showingDates = false
-                }
-                .disabled(card.schedule == nil)
-                Spacer()
-                Button("Hôm nay") { due.wrappedValue = today }
-                Button("Xong") { showingDates = false }
-            }
-        }
-        .padding(14)
     }
 
     // MARK: - Checklist and description
@@ -533,14 +352,18 @@ struct WorkCardEditor: View {
 
     private func description(height: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
-            MarkdownEditorView(text: card.notes, inset: NSSize(width: 0, height: 6), blocks: blocks) { card.notes = $0 }
-                // It scrolls by itself, so it takes a set share of the window.
-                .frame(height: height)
+            MarkdownEditorView(
+                text: card.notes, inset: NSSize(width: 3, height: 6), blocks: blocks, minHeight: height
+            ) { card.notes = $0 }
+            // The words still line up with the rest of the dialog.
+            .padding(.horizontal, -3)
             if card.notes.isEmpty {
                 Text("Mô tả công việc này… Gõ / để chèn khối, [] để tạo việc cần làm")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.tertiaryText)
                     .padding(.top, 6)
+                    // Beside the caret, not over it.
+                    .padding(.leading, 3)
                     .allowsHitTesting(false)
             }
         }

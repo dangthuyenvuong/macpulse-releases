@@ -9,6 +9,8 @@ public struct DevProject: Codable, Identifiable, Hashable, Sendable {
     public var claudeProject: String?
     /// The folder whose ChatGPT chats are shown here.
     public var codexProject: String?
+    /// The Compose files the user picked for the Docker view.
+    public var composeFiles: [String]?
 
     public init(id: UUID = UUID(), path: String) {
         self.id = id
@@ -80,6 +82,7 @@ public struct DevProjectList: Codable, Equatable, Sendable {
         var moved = DevProject(id: id, path: url.standardizedFileURL.path)
         moved.claudeProject = projects[index].claudeProject
         moved.codexProject = projects[index].codexProject
+        moved.composeFiles = projects[index].composeFiles
         projects[index] = moved
     }
 
@@ -89,6 +92,19 @@ public struct DevProjectList: Codable, Equatable, Sendable {
         case .claude: projects[index].claudeProject = path
         case .codex: projects[index].codexProject = path
         }
+    }
+
+    public mutating func addComposeFiles(_ files: [String], to id: UUID) {
+        guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        let old = projects[index].composeFiles ?? []
+        let new = files.filter { !old.contains($0) }
+        projects[index].composeFiles = old.isEmpty && new.isEmpty ? nil : old + new
+    }
+
+    public mutating func removeComposeFile(_ file: String, from id: UUID) {
+        guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        let rest = (projects[index].composeFiles ?? []).filter { $0 != file }
+        projects[index].composeFiles = rest.isEmpty ? nil : rest
     }
 
     public func activeChat(app: ChatApp, of id: UUID) -> String? {

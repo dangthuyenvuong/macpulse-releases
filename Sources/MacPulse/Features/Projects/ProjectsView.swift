@@ -30,13 +30,13 @@ struct ProjectsView: View {
             if let project = model.selectedProject {
                 GeometryReader { proxy in
                     // Always leave room for the file and terminal.
-                    let maximum = max(180, proxy.size.width - 360)
+                    let maximum = max(220, proxy.size.width - 360)
 
                     HStack(spacing: 0) {
                         if model.isSidebarVisible {
                             ProjectSidebar(model: model, project: project) { removeTarget = project }
-                                .frame(width: min(sidebarWidth, maximum))
-                            ResizeHandle(kind: .width, size: $sidebarWidth, range: 180...maximum)
+                                .frame(width: max(220, min(sidebarWidth, maximum)))
+                            ResizeHandle(kind: .width, size: $sidebarWidth, range: 220...maximum)
                         }
                         editorColumn(project)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -52,6 +52,7 @@ struct ProjectsView: View {
                 )
             }
         }
+        .task { model.boardSync.start(model) }
         .task(id: model.sidebarMode == .boards ? model.selectedProject?.id : nil) {
             if model.sidebarMode == .boards { await model.loadBoards(model.selectedProject?.id) }
         }
@@ -400,11 +401,21 @@ struct ProjectsView: View {
             MarkdownEditorView(text: document?.edited ?? saved) { model.edit(path, text: $0) }
                 .id(path)
         case .text(let saved):
-            CodeTextView(
-                text: document?.edited ?? saved,
-                language: SyntaxLanguage.of(fileName: URL(fileURLWithPath: path).lastPathComponent)
-            ) { model.edit(path, text: $0) }
-                .id(path)
+            let isEditable = saved.utf8.count <= ProjectFiles.maxEditableBytes
+            VStack(spacing: 0) {
+                if !isEditable {
+                    Text("File lớn hơn \(Self.fileSize(ProjectFiles.maxEditableBytes)): chỉ xem, không sửa được.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondaryText)
+                        .padding(.vertical, 4)
+                }
+                CodeTextView(
+                    text: document?.edited ?? saved,
+                    language: SyntaxLanguage.of(fileName: URL(fileURLWithPath: path).lastPathComponent),
+                    isEditable: isEditable
+                ) { model.edit(path, text: $0) }
+            }
+            .id(path)
         case .binary:
             ProjectsEmptyState(
                 icon: "doc",
@@ -415,7 +426,7 @@ struct ProjectsView: View {
             ProjectsEmptyState(
                 icon: "doc",
                 title: "File quá lớn",
-                message: "File \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) vượt giới hạn xem 1 MB."
+                message: "File \(Self.fileSize(bytes)) vượt giới hạn xem \(Self.fileSize(ProjectFiles.maxTextBytes))."
             )
         case .unreadable(let reason):
             ProjectsEmptyState(
@@ -427,6 +438,10 @@ struct ProjectsView: View {
             ProgressView()
                 .controlSize(.small)
         }
+    }
+
+    private static func fileSize(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
     // MARK: - Actions
