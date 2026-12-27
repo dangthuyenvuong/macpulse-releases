@@ -22,6 +22,8 @@ public actor CodexCatalog: ChatCatalog {
 
     enum TurnEnd: Equatable {
         case working
+        /// Asked the user something that is not answered.
+        case waiting
         case finished(Date)
         /// Stopped by the user, or nothing to tell.
         case other
@@ -128,6 +130,8 @@ public actor CodexCatalog: ChatCatalog {
             case .working:
                 guard now.timeIntervalSince(date) < Self.turnTimeout else { return nil }
                 return ChatActivity(id: thread.id, project: project, isBusy: true, finishedAt: nil)
+            case .waiting:
+                return ChatActivity(id: thread.id, project: project, isBusy: false, finishedAt: nil, isWaiting: true)
             case .finished(let finished):
                 return ChatActivity(id: thread.id, project: project, isBusy: false, finishedAt: finished)
             case .other:
@@ -143,22 +147,54 @@ public actor CodexCatalog: ChatCatalog {
 
     static func turnEnd(_ data: Data) -> TurnEnd {
         let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        var ended: TurnEnd?
+        // What came after a question and can answer it.
+        var outputs: Set<String> = []
+        var replies: [String] = []
         for line in data.split(separator: 0x0A).reversed() {
             guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-                  object["type"] as? String == "event_msg",
-                  let kind = (object["payload"] as? [String: Any])?["type"] as? String
+                  let payload = object["payload"] as? [String: Any],
+                  let kind = payload["type"] as? String
             else { continue }
+            if object["type"] as? String == "response_item" {
+                let call = payload["call_id"] as? String
+                switch kind {
+                case "function_call_output":
+                    if let call { outputs.insert(call) }
+                case "message" where payload["role"] as? String == "user":
+                    replies += (payload["content"] as? [[String: Any]] ?? [])
+                        .compactMap { $0["text"] as? String }
+                        .filter { $0.hasPrefix("<send_user_message_question_reply>") }
+                case "function_call":
+                    guard let call else { continue }
+                    // The plain form holds the turn until its output; the async
+                    // one is accepted at once and answered by a later message.
+                    switch payload["name"] as? String {
+                    case "request_user_input" where !outputs.contains(call):
+                        return .waiting
+                    case "request_user_input_async" where !replies.contains(where: { $0.contains(call) }):
+                        return .waiting
+                    default: continue
+                    }
+                default: continue
+                }
+                continue
+            }
+            guard object["type"] as? String == "event_msg" else { continue }
             switch kind {
-            case "task_started": return .working
+            case "task_started": return ended ?? .working
             case "task_complete":
-                let date = (object["timestamp"] as? String).flatMap { try? format.parse($0) }
-                return date.map(TurnEnd.finished) ?? .other
-            case "turn_aborted": return .other
+                // A question asked during the turn can still be open.
+                if ended == nil {
+                    let date = (object["timestamp"] as? String).flatMap { try? format.parse($0) }
+                    ended = date.map(TurnEnd.finished) ?? .other
+                }
+            case "turn_aborted": return ended ?? .other
             default: continue
             }
         }
         // A long turn has pushed its start out of what was read.
-        return data.count >= tail ? .working : .other
+        return ended ?? (data.count >= tail ? .working : .other)
     }
 
     public func focusedSession() -> (id: String, date: Date)? {

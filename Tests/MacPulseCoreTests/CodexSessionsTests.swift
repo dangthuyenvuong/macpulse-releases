@@ -105,4 +105,27 @@ struct CodexSessionsTests {
         #expect(list.activeChats?.isEmpty ?? true)
         #expect(ChatApp.codex.newChatURL(folder: "/w/a+b")?.absoluteString == "codex://threads/new?path=/w/a%2Bb")
     }
+
+    @Test("A question with no answer yet leaves the chat waiting")
+    func questions() {
+        let started = #"{"type":"event_msg","payload":{"type":"task_started"}}"#
+        let done = #"{"type":"event_msg","timestamp":"2026-01-01T00:00:00.000Z","payload":{"type":"task_complete"}}"#
+        func call(_ name: String) -> String {
+            #"{"type":"response_item","payload":{"type":"function_call","name":"\#(name)","call_id":"call_1"}}"#
+        }
+        let output = #"{"type":"response_item","payload":{"type":"function_call_output","call_id":"call_1"}}"#
+        let reply = #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<send_user_message_question_reply>\ncall_1"}]}}"#
+        func end(_ lines: [String]) -> CodexCatalog.TurnEnd {
+            CodexCatalog.turnEnd(Data(lines.joined(separator: "\n").utf8))
+        }
+        let async = call("request_user_input_async")
+        #expect(end([started, async, output]) == .waiting)
+        #expect(end([started, async, output, done]) == .waiting)
+        #expect(end([started, async, output, reply]) == .working)
+        #expect(end([started, call("request_user_input")]) == .waiting)
+        #expect(end([started, call("request_user_input"), output]) == .working)
+        // A later turn has moved past it.
+        #expect(end([started, async, output, done, started]) == .working)
+    }
+
 }

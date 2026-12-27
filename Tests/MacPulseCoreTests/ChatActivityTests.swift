@@ -55,5 +55,14 @@ struct ChatActivityTests {
             id: ids[0], project: "/w/shop", isBusy: false,
             finishedAt: Date(timeIntervalSince1970: 5), seenAt: Date(timeIntervalSince1970: 4)
         )])
+
+        // Its process asking something is neither running nor unread.
+        try JSONSerialization.data(withJSONObject: [
+            "pid": Int(ProcessInfo.processInfo.processIdentifier), "sessionId": ids[0], "status": "waiting",
+        ]).write(to: root.appendingPathComponent("sessions/1.json"))
+        #expect(await catalog.activity() == [ChatActivity(
+            id: ids[0], project: "/w/shop", isBusy: false, finishedAt: nil,
+            seenAt: Date(timeIntervalSince1970: 4), isWaiting: true
+        )])
     }
 }

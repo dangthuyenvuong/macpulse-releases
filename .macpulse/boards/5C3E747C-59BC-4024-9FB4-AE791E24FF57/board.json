@@ -1,0 +1,21 @@
+{
+  "columns" : [
+    {
+      "id" : "3D644E09-B4B2-4C5E-BDAB-576FA5E98A1A",
+      "name" : "Cần làm"
+    },
+    {
+      "id" : "BDE04DAD-CFC3-4C90-A654-774D68F86141",
+      "name" : "Đang làm"
+    },
+    {
+      "id" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
+      "name" : "Hoàn thành"
+    }
+  ],
+  "id" : "5C3E747C-59BC-4024-9FB4-AE791E24FF57",
+  "name" : "Công việc",
+  "taskOrder" : [
+    "BC0E334C-1345-457C-A427-AD85770D21B2"
+  ]
+}

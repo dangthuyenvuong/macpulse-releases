@@ -85,6 +85,8 @@ struct ClaudeSessionsTests {
         // No process has this PID: macOS stops at 99998.
         try write([["pid": 999_999, "sessionId": "crashed", "status": "busy"]], to: root.appendingPathComponent("3.json"))
         try write([["sessionId": "no-pid", "status": "busy"]], to: root.appendingPathComponent("4.json"))
+        try write([["pid": mine, "sessionId": "asking", "status": "waiting", "waitingFor": "input needed"]],
+                  to: root.appendingPathComponent("5.json"))
 
         let catalog = ClaudeCatalog(transcripts: root, desktop: root, live: root)
         #expect(await catalog.busySessionIDs() == ["working"])

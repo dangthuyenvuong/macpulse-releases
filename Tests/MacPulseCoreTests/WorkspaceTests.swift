@@ -122,6 +122,18 @@ struct TaskTerminalGroupingTests {
         #expect(commands[0].appearance == TaskAppearance(icon: "server", color: "terminal.ansiRed", group: "dev"))
     }
 
+    @Test("tasks.json may name the run all button")
+    func runAllLabel() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent(".vscode/tasks.json")
+
+        try write(#"{ "runAllLabel": " Khởi động dev ", "tasks": [] }"#, to: file)
+        #expect(RunConfigurations.load(root: root.path).runAllLabel == "Khởi động dev")
+        try write(#"{ "runAllLabel": "  ", "tasks": [] }"#, to: file)
+        #expect(RunConfigurations.load(root: root.path).runAllLabel == nil)
+    }
+
     @Test("Members of a group are listed together")
     func clusters() {
         let items = [("a", "x"), ("b", nil), ("c", "x"), ("d", nil)] as [(String, String?)]

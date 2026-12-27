@@ -74,7 +74,8 @@ struct RunAllButtons: View {
             HStack(spacing: 4) {
                 ForEach(folders, id: \.path) { folder in
                     DetailActionButton(
-                        title: project.isWorkspace ? folder.name : "Chạy tất cả task",
+                        title: model.runConfigurations[folder.path]?.runAllLabel
+                            ?? (project.isWorkspace ? folder.name : "Chạy tất cả task"),
                         icon: "play"
                     ) {
                         model.runAllTasks(of: folder, in: project)
