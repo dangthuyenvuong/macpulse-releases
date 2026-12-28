@@ -14,7 +14,7 @@ struct TerminalPanel: View {
 
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                RunAllButtons(model: model, project: project)
+                RunButtons(model: model, project: project)
                 Spacer(minLength: 8)
                 RunMenu(model: model, project: project)
 
@@ -63,8 +63,9 @@ struct TerminalPanel: View {
     }
 }
 
-/// One button per `tasks.json`, starting all of its tasks.
-struct RunAllButtons: View {
+/// Per `tasks.json`: one button starting all of its tasks, and one for each
+/// task that asks for its own.
+struct RunButtons: View {
     let model: ProjectsViewModel
     let project: DevProject
 
@@ -82,9 +83,35 @@ struct RunAllButtons: View {
                     }
                     .help("Chạy tất cả task trong \(folder.name)/.vscode/tasks.json")
                 }
+                ForEach(model.folders(of: project), id: \.path) { folder in
+                    ForEach(model.runConfigurations[folder.path]?.buttons ?? [], id: \.task) { button in
+                        toolbarButton(button, of: folder)
+                    }
+                }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func toolbarButton(_ button: ToolbarButton, of folder: WorkspaceFolder) -> some View {
+        let itemID = model.buttonItemID(button, in: folder)
+        let isRunning = model.buttonRuns.isRunning(itemID, in: project.id)
+        let outcome = model.buttonRuns.result(itemID, in: project.id)?.outcome
+        let name = project.isWorkspace ? "\(button.title) · \(folder.name)" : button.title
+        var title = name
+        var icon = button.icon.map(TaskIcon.symbol) ?? "play"
+        var tint = Theme.secondaryText
+        if isRunning {
+            title = "\(name) đang chạy…"
+            tint = .white
+        } else if outcome == .succeeded {
+            (title, icon, tint) = ("\(name) xong", "checkmark", Theme.green)
+        } else if outcome != nil {
+            (title, icon, tint) = ("\(name) lỗi", "xmark", Theme.red)
+        }
+        return DetailActionButton(title: title, icon: icon, tint: tint, isBusy: isRunning) {
+            model.press(button, of: folder, in: project)
+        }
     }
 }
 

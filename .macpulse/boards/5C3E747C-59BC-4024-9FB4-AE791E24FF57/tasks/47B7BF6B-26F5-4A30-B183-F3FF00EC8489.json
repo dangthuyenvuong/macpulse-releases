@@ -1,0 +1,52 @@
+{
+  "assignee" : "",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
+  "created" : 820148701.668769,
+  "history" : [
+    {
+      "date" : 820148710.176998,
+      "id" : "B6E38566-901B-40ED-A345-F17B0921B8C2",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820148711.271595,
+      "id" : "8D2EC378-F326-4DFB-9360-FC5BEAC8F032",
+      "text" : "Đổi tên thành “Hỗ trợ task.”"
+    },
+    {
+      "date" : 820148712.021121,
+      "id" : "885D5F50-FE0E-4DA6-8D10-AE2CA27BAB4E",
+      "text" : "Đổi tên thành “Hỗ trợ task.json”"
+    },
+    {
+      "date" : 820148713.111884,
+      "id" : "80F580FF-B5FB-40BA-9CC5-ED06E0C8060B",
+      "text" : "Đổi tên thành “Hỗ trợ task.json nhiều”"
+    },
+    {
+      "date" : 820148717.520587,
+      "id" : "EACDD80C-AEE5-47D0-B7F8-95BB9BE67B19",
+      "text" : "Đổi tên thành “Hỗ trợ task.json nhiều button”"
+    },
+    {
+      "date" : 820149012.275564,
+      "id" : "D0D6B4AF-B85C-46DD-B080-B5B1A3C1249E",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820149233.2760589,
+      "id" : "E1C61BC6-B2B2-4F67-9E20-3980C892C8F1",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820149493.139893,
+      "id" : "E45D2C83-831F-451B-A2E0-C796ABD7BEE8",
+      "text" : "Chuyển sang “Hoàn thành”"
+    }
+  ],
+  "id" : "47B7BF6B-26F5-4A30-B183-F3FF00EC8489",
+  "notes" : "Hiện tại có 1 button chạy cho tất cả các task item, tôi muốn thêm nhiều loại button khác, trước tiên hãy thêm 1 button mới cho dự án này chính là button build ngay trên thanh button, nhiệm vụ của nó khác các button khác là nó build (make run) để build phiên bản mới, khi click vào tự chạy, có UI thể hiện button đang chạy, chạy xong thì báo để user biết",
+  "priority" : "normal",
+  "progress" : 100,
+  "title" : "Hỗ trợ task.json nhiều button"
+}

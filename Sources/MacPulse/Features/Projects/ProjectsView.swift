@@ -334,7 +334,7 @@ struct ProjectsView: View {
                 DetailActionButton(title: "Terminal", icon: "terminal", shortcut: "⌘J") {
                     model.toggleTerminal(for: project)
                 }
-                RunAllButtons(model: model, project: project)
+                RunButtons(model: model, project: project)
                     .fixedSize(horizontal: true, vertical: false)
                 ScrollView(.horizontal, showsIndicators: false) {
                     TerminalChips(model: model, project: project)
@@ -529,6 +529,18 @@ struct ProjectsView: View {
             Task {
                 try? await Task.sleep(for: .seconds(2))
                 model.foldersWithTasks(in: project).forEach { model.runAllTasks(of: $0, in: project) }
+            }
+        }
+        if let task = ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_BUTTON"],
+           let project = model.selectedProject {
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                for folder in model.folders(of: project) {
+                    let buttons = model.runConfigurations[folder.path]?.buttons ?? []
+                    for button in buttons where button.task == task {
+                        model.press(button, of: folder, in: project)
+                    }
+                }
             }
         }
         #endif

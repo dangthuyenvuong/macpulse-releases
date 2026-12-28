@@ -1,0 +1,16 @@
+{
+  // "toolbarButton" là thuộc tính riêng của MacPulse: task có nó được một button
+  // trên thanh terminal, có trạng thái đang chạy và báo khi xong. Task đó không
+  // nằm trong "Chạy tất cả task".
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build",
+      "type": "shell",
+      "command": "make run",
+      "toolbarButton": "Build",
+      "icon": { "id": "tools" },
+      "problemMatcher": []
+    }
+  ]
+}

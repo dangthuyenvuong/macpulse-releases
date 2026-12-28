@@ -26,6 +26,15 @@ public struct RunItem: Identifiable, Equatable, Sendable {
     public var id: String { (folder.map { "\($0)|" } ?? "") + "\(kind.rawValue):\(name)" }
 }
 
+/// A task with `"toolbarButton"` (MacPulse's own, `true` or the button's name):
+/// run only by its own button, which shows its progress.
+public struct ToolbarButton: Equatable, Sendable {
+    public let task: String
+    public let title: String
+    /// The task's codicon name.
+    public var icon: String?
+}
+
 /// What one new terminal runs.
 public struct RunCommand: Equatable, Sendable {
     public let name: String
@@ -62,6 +71,7 @@ public struct RunConfigurations: Equatable, Sendable {
     public private(set) var items: [RunItem] = []
     /// `runAllLabel` of `tasks.json`: what its "run all" button is called.
     public private(set) var runAllLabel: String?
+    public private(set) var buttons: [ToolbarButton] = []
     /// Files that exist but could not be read.
     public private(set) var problems: [String] = []
 
@@ -81,6 +91,15 @@ public struct RunConfigurations: Equatable, Sendable {
         var items: [RunItem] = []
         for task in result.tasks where task["hide"] as? Bool != true {
             if let name = label(of: task) { items.append(RunItem(kind: .task, name: name)) }
+        }
+        var seenButtons = Set<String>()
+        result.buttons = result.tasks.compactMap { task -> ToolbarButton? in
+            guard task["hide"] as? Bool != true, let name = label(of: task),
+                  let value = task["toolbarButton"] else { return nil }
+            let custom = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard custom?.isEmpty == false || value as? Bool == true,
+                  seenButtons.insert(name).inserted else { return nil }
+            return ToolbarButton(task: name, title: custom ?? name, icon: appearance(of: task).icon)
         }
         let launch = result.object(result.launchText)
         for entry in dictionaries(launch["configurations"]) + dictionaries(launch["compounds"]) {
@@ -240,7 +259,8 @@ public struct RunConfigurations: Equatable, Sendable {
     /// task depends on are left to it, so nothing is started twice.
     public func commandsForAllTasks(activeFile: String? = nil) throws -> [RunCommand] {
         let needed = Set(tasks.flatMap(Self.dependencies))
-        let names = items.filter { $0.kind == .task && !needed.contains($0.name) }
+        let alone = Set(buttons.map(\.task))
+        let names = items.filter { $0.kind == .task && !needed.contains($0.name) && !alone.contains($0.name) }
         var seen = Set<String>()
         return try names
             .flatMap { try commands(for: $0, activeFile: activeFile) }

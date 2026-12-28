@@ -134,6 +134,50 @@ struct TaskTerminalGroupingTests {
         #expect(RunConfigurations.load(root: root.path).runAllLabel == nil)
     }
 
+    @Test("A toolbar button's task is left out of run all")
+    func toolbarButtons() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("""
+        { "tasks": [
+          { "label": "build", "type": "shell", "command": "make", "toolbarButton": "Build",
+            "icon": { "id": "tools" } },
+          { "label": "lint", "type": "shell", "command": "ls", "toolbarButton": true },
+          { "label": "off", "type": "shell", "command": "ls", "toolbarButton": false },
+          { "label": "server", "type": "shell", "command": "ls" }
+        ] }
+        """, to: root.appendingPathComponent(".vscode/tasks.json"))
+
+        let loaded = RunConfigurations.load(root: root.path)
+        #expect(loaded.buttons == [
+            ToolbarButton(task: "build", title: "Build", icon: "tools"),
+            ToolbarButton(task: "lint", title: "lint"),
+        ])
+        #expect(try loaded.commandsForAllTasks().map(\.name) == ["off", "server"])
+    }
+
+    @Test("A button run survives a restart and records how its command ended")
+    func buttonRuns() throws {
+        let root = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ButtonRunStore(directory: root.appendingPathComponent("it's runs"))
+        let run = ButtonRun(terminalID: UUID(), projectID: UUID(), itemID: "button:x:build", title: "Build")
+        try store.save(run)
+        #expect(store.load() == [run])
+        #expect(store.exitStatus(of: run.terminalID) == nil)
+
+        for shell in ["/bin/zsh", "/bin/bash"] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: shell)
+            process.arguments = ["-c", store.wrap("(exit 3)", terminalID: run.terminalID)]
+            try process.run()
+            process.waitUntilExit()
+            #expect(store.exitStatus(of: run.terminalID) == 3)
+        }
+        store.remove(run.terminalID)
+        #expect(store.load().isEmpty)
+    }
+
     @Test("Members of a group are listed together")
     func clusters() {
         let items = [("a", "x"), ("b", nil), ("c", "x"), ("d", nil)] as [(String, String?)]

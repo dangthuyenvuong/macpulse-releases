@@ -124,6 +124,8 @@ struct DetailActionButton: View {
     var isIconOnly = false
     /// Shown in the tooltip, not on the button.
     var shortcut: String?
+    /// A spinner in place of the icon.
+    var isBusy = false
     let action: () -> Void
 
     var body: some View {
@@ -138,8 +140,14 @@ struct DetailActionButton: View {
     private var labelled: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 10.5, weight: .semibold))
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 11, height: 11)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
             }

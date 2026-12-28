@@ -20,7 +20,12 @@ struct RootView: View {
         }
         // The Projects chat view already has the app in place.
         .overlay { ChatBubble(isHidden: selection == .screen(.projects) && projects.chatApp != nil) }
-        .overlay(alignment: .bottomTrailing) { UpdateBanner() }
+        .overlay(alignment: .bottomTrailing) {
+            VStack(alignment: .trailing, spacing: 0) {
+                ButtonRunBanner(model: projects) { selection = .screen(.projects) }
+                UpdateBanner()
+            }
+        }
         .background(Theme.windowBackground)
         .background(WindowCloseGuard())
         .background(TitleBarDoubleClick())

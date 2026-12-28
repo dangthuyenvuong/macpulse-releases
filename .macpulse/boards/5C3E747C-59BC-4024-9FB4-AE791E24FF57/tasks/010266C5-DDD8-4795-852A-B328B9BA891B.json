@@ -1,6 +1,6 @@
 {
   "assignee" : "",
-  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820148004.403743,
   "history" : [
     {
@@ -32,10 +32,16 @@
       "date" : 820148255.22107,
       "id" : "A3AEE5CB-8672-4CB6-892B-92D009BA138A",
       "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820148664.776007,
+      "id" : "64950BF6-5549-45B4-B0C6-9E5067768FDB",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "010266C5-DDD8-4795-852A-B328B9BA891B",
   "notes" : "- Tăng version lên version mới hơn, mục đích test worktree hoạt động không",
   "priority" : "normal",
+  "progress" : 100,
   "title" : "Test worktree hoạt động"
 }

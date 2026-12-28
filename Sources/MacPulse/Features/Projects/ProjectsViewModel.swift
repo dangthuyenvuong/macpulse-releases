@@ -267,9 +267,13 @@ final class ProjectsViewModel {
     /// Terminals from the last run, started when their project is first shown.
     @ObservationIgnored private var pendingTerminals: [UUID: AppState.Terminals] = [:]
     let store: DevProjectStore
+    let buttonRuns: ButtonRunsModel
 
     init(store: DevProjectStore = ProjectsViewModel.defaultStore()) {
         self.store = store
+        buttonRuns = ButtonRunsModel(
+            directory: store.fileURL.deletingLastPathComponent().appendingPathComponent("button-runs")
+        )
         var listIsLoaded = false
         do {
             list = try store.load()
@@ -364,6 +368,7 @@ final class ProjectsViewModel {
         Task { [weak self] in
             while let self {
                 terminalsByProject.values.flatMap(\.sessions).forEach { $0.refreshRunning() }
+                checkButtonRuns()
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -1085,7 +1090,11 @@ final class ProjectsViewModel {
         let opened = Set(sessions.compactMap(\.runItemID))
         let taskNames = Set(sessions.filter { $0.runItemID != nil }.compactMap(\.taskName))
         return folders(of: project).flatMap { folder in
-            (runConfigurations[folder.path]?.items ?? []).compactMap { item -> RunItem? in
+            let configurations = runConfigurations[folder.path]
+            let buttonTasks = Set(configurations?.buttons.map(\.task) ?? [])
+            return (configurations?.items ?? []).compactMap { item -> RunItem? in
+                // A toolbar button's task is not offered twice.
+                if item.kind == .task, buttonTasks.contains(item.name) { return nil }
                 var item = item
                 if project.isWorkspace { item.folder = folder.path }
                 let title = terminalTitle(item.name, folder: item.folder, in: project)
@@ -1163,7 +1172,9 @@ final class ProjectsViewModel {
     /// Roots whose `tasks.json` has tasks, each with its own "run all" button.
     func foldersWithTasks(in project: DevProject) -> [WorkspaceFolder] {
         folders(of: project).filter { folder in
-            runConfigurations[folder.path]?.items.contains { $0.kind == .task } == true
+            guard let configurations = runConfigurations[folder.path] else { return false }
+            let alone = Set(configurations.buttons.map(\.task))
+            return configurations.items.contains { $0.kind == .task && !alone.contains($0.name) }
         }
     }
 
@@ -1175,6 +1186,68 @@ final class ProjectsViewModel {
                  folder: project.isWorkspace ? folder.path : nil, in: project)
         } catch {
             TerminalConfirmation.cannotRun("Tất cả task của \(folder.name)", reason: error.localizedDescription)
+        }
+    }
+
+    // MARK: - Toolbar buttons
+
+    func buttonItemID(_ button: ToolbarButton, in folder: WorkspaceFolder) -> String {
+        "button:\(folder.path):\(button.task)"
+    }
+
+    /// Runs the button's task in its own terminal, or shows it while it runs.
+    func press(_ button: ToolbarButton, of folder: WorkspaceFolder, in project: DevProject) {
+        let itemID = buttonItemID(button, in: folder)
+        if let run = buttonRuns.running.first(where: { $0.itemID == itemID && $0.projectID == project.id }) {
+            showTerminal(run.terminalID, in: project.id)
+            return
+        }
+        do {
+            let configurations = loadConfigurations(folder.path, in: project)
+            guard let item = configurations.items.first(where: { $0.kind == .task && $0.name == button.task })
+            else { return TerminalConfirmation.cannotRun(button.title, reason: "Task này không còn trong tasks.json.") }
+            let commands = try configurations.commands(for: item, activeFile: activeFilePath)
+            guard commands.count == 1, let command = commands.first else {
+                return TerminalConfirmation.cannotRun(button.title, reason: "Button chỉ chạy được task gồm một lệnh.")
+            }
+            guard isDirectory(command.directory) else {
+                return TerminalConfirmation.cannotRun(button.title, reason: "Không có thư mục \(command.directory).")
+            }
+            let title = terminalTitle(command.name, folder: project.isWorkspace ? folder.path : nil, in: project)
+            if let existing = terminals(for: project.id).sessions.first(where: {
+                $0.runItemID != nil && $0.taskName == title
+            }) {
+                if existing.hasRunningCommand { return showTerminal(existing.id, in: project.id) }
+                closeTerminal(existing.id, in: project.id)
+            }
+            start(command, title: title, itemID: itemID, in: project) { [buttonRuns] script, terminalID in
+                // Without its record the command still runs, it just is not reported.
+                do {
+                    try buttonRuns.began(ButtonRun(
+                        terminalID: terminalID, projectID: project.id, itemID: itemID, title: button.title
+                    ))
+                } catch {
+                    return script
+                }
+                return buttonRuns.wrap(script, terminalID: terminalID)
+            }
+        } catch {
+            TerminalConfirmation.cannotRun(button.title, reason: error.localizedDescription)
+        }
+    }
+
+    func showButtonTerminal(_ run: ButtonRun) {
+        guard projects.contains(where: { $0.id == run.projectID }) else { return }
+        select(run.projectID)
+        showTerminal(run.terminalID, in: run.projectID)
+    }
+
+    private func checkButtonRuns() {
+        guard !buttonRuns.running.isEmpty else { return }
+        buttonRuns.check { run in
+            guard let session = terminals(for: run.projectID).sessions.first(where: { $0.id == run.terminalID })
+            else { return .gone }
+            return session.isExited || session.isAwaitingClose ? .idle : .busy
         }
     }
 
@@ -1207,7 +1280,11 @@ final class ProjectsViewModel {
         }
     }
 
-    private func start(_ command: RunCommand, title: String, itemID: String, in project: DevProject) {
+    /// `prepare` may change the line typed into the new terminal.
+    private func start(
+        _ command: RunCommand, title: String, itemID: String, in project: DevProject,
+        prepare: (String, UUID) -> String = { script, _ in script }
+    ) {
         var state = terminals(for: project.id)
         // A line typed before the shell reads it is cut at 1024 bytes, so a long
         // command goes in through the environment instead.
@@ -1233,7 +1310,7 @@ final class ProjectsViewModel {
         state.isVisible = true
         terminalsByProject[project.id] = state
         watchClose(of: session, in: project.id)
-        session.run(script)
+        session.run(prepare(script, session.id))
     }
 
     /// Stops the task in this terminal and runs it again from its file.
@@ -1241,6 +1318,11 @@ final class ProjectsViewModel {
         guard let itemID = session.runItemID else { return }
         for folder in folders(of: project) {
             let configurations = loadConfigurations(folder.path, in: project)
+            if let button = configurations.buttons.first(where: { buttonItemID($0, in: folder) == itemID }) {
+                closeTerminal(session.id, in: project.id)
+                press(button, of: folder, in: project)
+                return
+            }
             let prefix = project.isWorkspace ? folder.path : nil
             let commands: [RunCommand]
             if itemID == "all:\(folder.path)" {
