@@ -36,6 +36,10 @@ public struct TaskWorktreeState: Equatable, Sendable {
     public let uncommitted: Int
     /// Commits the base branch does not have.
     public let ahead: Int
+    /// The work done on the branch is in the base, and nothing has been added since.
+    public let merged: Bool
+    /// Merged on this machine, but the remote's base does not have it yet.
+    public let unpushed: Bool
 }
 
 public enum TaskMergeResult: Equatable, Sendable {
@@ -76,8 +80,16 @@ extension GitRepository {
     public func state(of worktree: TaskWorktree) -> TaskWorktreeState? {
         guard FileManager.default.fileExists(atPath: worktree.path) else { return nil }
         let changes = GitRepository(root: worktree.path).lines(["status", "--porcelain", "--untracked-files=all"])
+        let ahead = count("\(worktree.base)..\(worktree.branch)")
+        let landed = ahead == 0 ? landedCommit(of: worktree) : nil
+        var unpushed = false
+        if let landed, let remote = defaultRemote(among: lines(["remote"])),
+           exists("refs/remotes/\(remote)/\(worktree.base)") {
+            unpushed = !isAncestor(landed, of: "\(remote)/\(worktree.base)")
+        }
         return TaskWorktreeState(
-            uncommitted: changes.count, ahead: count("\(worktree.base)..\(worktree.branch)")
+            uncommitted: changes.count, ahead: ahead,
+            merged: changes.isEmpty && landed != nil, unpushed: unpushed
         )
     }
 
@@ -106,8 +118,7 @@ extension GitRepository {
                 return .conflicts(branch: worktree.branch, files: files)
             }
             try target.join(["--no-ff", "--no-edit", worktree.branch], cancellation: cancellation)
-        } else if target.lines(["log", "--merges", "--max-count=1", "--fixed-strings",
-                                "--grep=Merge branch '\(worktree.branch)'", "--format=%H", base]).isEmpty {
+        } else if landedCommit(of: worktree) == nil {
             // Merged before, it may still need the push.
             throw GitError("Nhánh \(worktree.branch) chưa có commit mới để merge.")
         }
@@ -146,6 +157,17 @@ extension GitRepository {
     }
 
     // MARK: - Helpers
+
+    /// The last commit made on a task's branch, once the base has it. A branch
+    /// nothing was committed on is also part of the base, but was never merged.
+    private func landedCommit(of worktree: TaskWorktree) -> String? {
+        let moves = lines(["log", "--walk-reflogs", "--format=%H %gs", "refs/heads/\(worktree.branch)", "--"])
+        guard let made = moves.lazy.map({ $0.split(separator: " ", maxSplits: 1) })
+            .first(where: { $0.count == 2 && ($0[1].hasPrefix("commit") || $0[1].hasPrefix("cherry-pick")) })
+        else { return nil }
+        let commit = String(made[0])
+        return isAncestor(commit, of: "refs/heads/\(worktree.base)") ? commit : nil
+    }
 
     /// Nil when merged or already up to date; the files in conflict otherwise.
     private func pull(_ base: String, from remote: String, cancellation: GitCancellation?) throws -> [String]? {

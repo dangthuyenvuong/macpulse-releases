@@ -16,6 +16,7 @@ struct GitWorktreeTests {
         #expect(TaskWorktree.isTaskWorktree(worktree.path))
         #expect(try repository.snapshot().state.changeCount == 0)
         #expect(throws: GitError.self) { try repository.merge(worktree) }
+        #expect(repository.state(of: worktree)?.merged == false)
 
         let inTask = GitRepository(root: worktree.path)
         try write("task\n", to: "task.txt", in: inTask)
@@ -23,6 +24,7 @@ struct GitWorktreeTests {
         try inTask.stageAll()
         try inTask.commit(message: "task")
         #expect(throws: GitError.self) { try repository.remove(worktree) }
+        #expect(repository.state(of: worktree)?.merged == false)
 
         // Someone else pushes meanwhile.
         try write("theirs\n", to: "theirs.txt", in: other)
@@ -31,12 +33,30 @@ struct GitWorktreeTests {
         try other.push()
 
         #expect(try repository.merge(worktree) == .merged(pushed: true, pushError: nil))
+        #expect(repository.state(of: worktree)?.merged == true)
+        #expect(repository.state(of: worktree)?.unpushed == false)
         try other.pull()
         #expect(FileManager.default.fileExists(atPath: other.root + "/task.txt"))
 
         try repository.remove(worktree)
         #expect(!FileManager.default.fileExists(atPath: worktree.path))
         #expect(try !repository.snapshot().localBranches.contains(worktree.branch))
+    }
+
+    @Test("A branch merged by hand counts as merged, and still needs the push")
+    func mergedByHand() throws {
+        let (repository, _, root) = try makeRepositories()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let worktree = try repository.addTaskWorktree(title: "a", task: UUID())
+        let inTask = GitRepository(root: worktree.path)
+        try write("task\n", to: "task.txt", in: inTask)
+        try inTask.stageAll()
+        try inTask.commit(message: "task")
+        _ = try GitProcess.run(["merge", "--ff-only", worktree.branch], in: repository.root)
+        #expect(repository.state(of: worktree)?.merged == true)
+        #expect(repository.state(of: worktree)?.unpushed == true)
+        #expect(try repository.merge(worktree) == .merged(pushed: true, pushError: nil))
+        #expect(repository.state(of: worktree)?.unpushed == false)
     }
 
     @Test("A conflict stops the merge and leaves main as it was")

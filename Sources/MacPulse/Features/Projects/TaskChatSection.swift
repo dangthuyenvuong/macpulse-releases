@@ -26,11 +26,11 @@ struct TaskChatSection: View {
             Text("Công việc AI").font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.secondaryText)
             ForEach(chats, id: \.self) { row($0) }
-            HStack(spacing: 14) {
-                button("Giao cho AI", "sparkles") { choosingApp = true }
+            HStack(spacing: 8) {
+                TaskActionButton(title: "Giao cho AI", icon: "sparkles", tint: TaskTint.assign) { choosingApp = true }
                     .popover(isPresented: $choosingApp, arrowEdge: .bottom) { appPicker }
                     .disabled(archived)
-                button("Gắn chat có sẵn", "link") { choosingChat = true }
+                TaskActionButton(title: "Gắn chat có sẵn", icon: "link", tint: TaskTint.link) { choosingChat = true }
                     .popover(isPresented: $choosingChat, arrowEdge: .bottom) { chatPicker }
             }
             if let worktree { worktreeBox(worktree) }
@@ -45,7 +45,8 @@ struct TaskChatSection: View {
         }
         // Again when a chat is linked, so that it has its title.
         .task(id: chats) { choices = await model.taskChatChoices(of: project) }
-        .task(id: task) {
+        // Again right after a merge or a new worktree, not at the next round.
+        .task(id: Refresh(task: task, worktree: worktree, busy: model.busyTasks.contains(task))) {
             while !Task.isCancelled {
                 commits = await model.commits(ofTask: task, project: project)
                 if let worktree { worktreeState = await model.worktreeState(worktree) }
@@ -54,9 +55,17 @@ struct TaskChatSection: View {
         }
     }
 
+    private struct Refresh: Equatable {
+        let task: UUID
+        let worktree: TaskWorktree?
+        let busy: Bool
+    }
+
     private func worktreeBox(_ worktree: TaskWorktree) -> some View {
         let busy = model.busyTasks.contains(task)
-        return VStack(alignment: .leading, spacing: 4) {
+        let merged = worktreeState?.merged == true
+        let unpushed = worktreeState?.unpushed == true
+        return VStack(alignment: .leading, spacing: 6) {
             Text("Worktree").font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.secondaryText)
                 .padding(.top, 8)
@@ -64,18 +73,29 @@ struct TaskChatSection: View {
                 Image(systemName: "arrow.triangle.branch").foregroundStyle(Theme.secondaryText)
                 Text(worktree.branch).lineLimit(1).textSelection(.enabled)
                 Spacer(minLength: 8)
-                Text(summary(of: worktree)).foregroundStyle(Theme.secondaryText)
+                statusBadge(of: worktree)
             }
             .font(.system(size: 13))
             .frame(minHeight: 26)
-            HStack(spacing: 14) {
-                button("Mở để test", "play") { model.openWorktree(worktree, from: project) }
-                    .disabled(worktreeState == nil)
-                button("Merge vào \(worktree.base)", "arrow.triangle.merge") {
-                    model.mergeWorktree(worktree, task: task, project: project)
+            if merged { mergedNotice(worktree, unpushed: unpushed) }
+            HStack(spacing: 8) {
+                TaskActionButton(title: "Mở để test", icon: "play.fill", tint: TaskTint.test) {
+                    model.openWorktree(worktree, from: project)
                 }
-                .disabled(busy || worktreeState == nil)
-                button("Dọn worktree", "trash") {
+                .disabled(worktreeState == nil)
+                // Once merged there is only the push left, when that failed.
+                if !merged || unpushed {
+                    TaskActionButton(
+                        title: merged ? "Push \(worktree.base)" : "Merge vào \(worktree.base)",
+                        icon: merged ? "arrow.up" : "arrow.triangle.merge", tint: TaskTint.merge
+                    ) {
+                        model.mergeWorktree(worktree, task: task, project: project)
+                    }
+                    .disabled(busy || worktreeState == nil)
+                }
+                TaskActionButton(
+                    title: "Dọn worktree", icon: "trash", tint: TaskTint.remove, prominent: merged && !unpushed
+                ) {
                     model.removeWorktree(worktree, task: task, project: project)
                 }
                 .disabled(busy)
@@ -84,10 +104,44 @@ struct TaskChatSection: View {
         }
     }
 
-    private func summary(of worktree: TaskWorktree) -> String {
-        guard let state = worktreeState else { return "Không thấy thư mục" }
-        if state.uncommitted > 0 { return "\(state.uncommitted) file chưa commit" }
-        return state.ahead > 0 ? "\(state.ahead) commit chưa merge" : "Không có gì chờ merge"
+    private func statusBadge(of worktree: TaskWorktree) -> some View {
+        let (text, color): (String, Color) = if let state = worktreeState {
+            if state.uncommitted > 0 {
+                ("\(state.uncommitted) file chưa commit", Theme.yellow)
+            } else if state.ahead > 0 {
+                ("\(state.ahead) commit chưa merge", TaskTint.test)
+            } else if state.merged {
+                state.unpushed ? ("Đã merge, chưa push", Theme.yellow) : ("Đã merge", Theme.green)
+            } else {
+                ("Chưa có thay đổi", Theme.secondaryText)
+            }
+        } else {
+            ("Không thấy thư mục", Theme.red)
+        }
+        return Text(text)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(color.opacity(0.16), in: Capsule())
+            .fixedSize()
+    }
+
+    private func mergedNotice(_ worktree: TaskWorktree, unpushed: Bool) -> some View {
+        let color = unpushed ? Theme.yellow : Theme.green
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: unpushed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .foregroundStyle(color)
+            Text(unpushed
+                ? "Đã merge vào \(worktree.base) trên máy nhưng remote chưa có. Push trước rồi dọn worktree."
+                : "Đã merge vào \(worktree.base). Bạn nên dọn worktree: thư mục và nhánh này không còn cần nữa.")
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 12))
+        .padding(10)
+        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.35)) }
     }
 
     private var commitList: some View {
@@ -114,17 +168,6 @@ struct TaskChatSection: View {
         }
     }
 
-    private func button(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.secondaryText)
-                .frame(minHeight: 26)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
     private func row(_ chat: TaskChat) -> some View {
         let known = choices.first { $0.id == chat.id }
         let state = model.state(of: chat)
@@ -134,7 +177,9 @@ struct TaskChatSection: View {
                 .lineLimit(1)
             Spacer(minLength: 8)
             Text(state.title).foregroundStyle(Theme.secondaryText)
-            Button("Mở") { model.openTaskChat(chat, known: known, project: project) }
+            TaskActionButton(title: "Mở", icon: "arrow.up.forward.app", tint: TaskTint.test) {
+                model.openTaskChat(chat, known: known, project: project)
+            }
             IconButton(title: "Gỡ chat khỏi công việc", icon: "xmark") {
                 model.unlinkChat(chat, project: project)
             }
@@ -181,6 +226,45 @@ struct TaskChatSection: View {
         }
         .frame(width: 360)
         .frame(maxHeight: 320)
+    }
+}
+
+/// One color for each kind of thing the buttons of a task do.
+private enum TaskTint {
+    static let assign = Theme.chatBusy
+    static let link = Color(red: 0.72, green: 0.58, blue: 1.0)
+    static let test = Color(red: 0.35, green: 0.66, blue: 1.0)
+    static let merge = Theme.green
+    static let remove = Theme.red
+}
+
+private struct TaskActionButton: View {
+    let title: String
+    let icon: String
+    let tint: Color
+    /// Filled, for what should be done next.
+    var prominent = false
+    let action: () -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(prominent ? Color.white : tint)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(
+                    tint.opacity(prominent ? (isHovered ? 1 : 0.8) : (isHovered && isEnabled ? 0.26 : 0.14)),
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.4)
+        .onHover { isHovered = $0 }
     }
 }
 

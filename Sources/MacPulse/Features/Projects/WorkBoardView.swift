@@ -341,7 +341,8 @@ struct WorkBoardView: View {
     private func cardView(_ card: WorkCard, column: WorkBoard.Column) -> some View {
         WorkCardTile(
             card: card, chat: model.selectedProject.flatMap { model.chatState(ofTask: card.id, in: $0.id) },
-            lit: model.flashingCard == card.id && model.flashLit
+            lit: model.flashingCard == card.id && model.flashLit,
+            isOpen: model.openedCard == card.id
         )
             .overlay(alignment: .top) {
                 if hoverCard == card.id {
@@ -388,6 +389,8 @@ struct WorkCardTile: View {
     let card: WorkCard
     var chat: TaskChatState? = nil
     var lit = false
+    /// Its window is open.
+    var isOpen = false
     @State private var isHovered = false
 
     var body: some View {
@@ -430,8 +433,42 @@ struct WorkCardTile: View {
         .background(BoardStyle.accent.opacity(lit ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 8))
         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(BoardStyle.accent.opacity(lit ? 1 : 0), lineWidth: 2) }
         .animation(.easeInOut(duration: 0.2), value: lit)
+        .overlay { if isOpen { RunningBorder(cornerRadius: 8) } }
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
+    }
+}
+
+/// A blue light that runs around the edge. It stands still when motion is reduced.
+private struct RunningBorder: View {
+    let cornerRadius: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+            let turn = context.date.timeIntervalSinceReferenceDate
+                .truncatingRemainder(dividingBy: 2.4) / 2.4
+            let shape = RoundedRectangle(cornerRadius: cornerRadius)
+            shape.strokeBorder(Theme.selection.opacity(reduceMotion ? 1 : 0.4), lineWidth: 2)
+                .overlay {
+                    if !reduceMotion {
+                        shape.strokeBorder(
+                            AngularGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: Theme.iconBlue, location: 0.25),
+                                    .init(color: .white, location: 0.35),
+                                    .init(color: .clear, location: 0.36),
+                                ],
+                                center: .center, angle: .degrees(turn * 360)
+                            ),
+                            lineWidth: 2
+                        )
+                    }
+                }
+        }
+        .allowsHitTesting(false)
     }
 }
 

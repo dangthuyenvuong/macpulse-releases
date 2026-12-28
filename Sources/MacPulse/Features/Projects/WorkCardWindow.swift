@@ -70,7 +70,11 @@ enum WorkCardWindow {
             panel.center()
         }
         panel.setFrameAutosaveName("workCard")
-        panel.onClose = { [weak model] in model?.flashCard(card.id) }
+        panel.onClose = { [weak model] in
+            model?.openedCard = nil
+            model?.flashCard(card.id)
+        }
+        model.openedCard = card.id
         current = panel
         projectID = project
         panel.makeKeyAndOrderFront(nil)
