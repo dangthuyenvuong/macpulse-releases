@@ -298,19 +298,29 @@ struct TaskChatMark: View {
     /// Nil for an app this version does not know.
     let app: ChatApp?
     let state: TaskChatState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The app's own icon says it is at work by moving. With no icon to move,
+    /// or "reduce motion" on, a still star says it instead.
+    private var iconMoves: Bool { state == .working && app != nil && !reduceMotion }
 
     var body: some View {
         HStack(spacing: 3) {
             if let app {
-                ChatAppIcon(app: app, size: 16)
+                if iconMoves {
+                    BreathingChatIcon(app: app, size: 16)
+                } else {
+                    ChatAppIcon(app: app, size: 16)
+                }
             } else {
                 Image(systemName: "sparkle")
             }
             switch state {
             case .waiting: WaitingBadge(count: 1)
             case .working:
-                Image(systemName: "sparkle").foregroundStyle(Theme.chatBusy)
-                    .symbolEffect(.pulse)
+                if !iconMoves {
+                    Image(systemName: "sparkle").foregroundStyle(Theme.chatBusy)
+                }
             case .unread: Circle().fill(Theme.chatBusy).frame(width: 7, height: 7)
             case .idle: EmptyView()
             }

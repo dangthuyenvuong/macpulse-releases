@@ -1,0 +1,36 @@
+{
+  "assignee" : "",
+  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "created" : 820168618.377981,
+  "history" : [
+    {
+      "date" : 820168624.629111,
+      "id" : "BD52AE0B-74DB-4D51-8E30-DD78ADBD18E5",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820168625.422301,
+      "id" : "6B484141-665A-429C-BDDD-6AE88A6CB6B3",
+      "text" : "Đổi tên thành “Update AI”"
+    },
+    {
+      "date" : 820168626.363863,
+      "id" : "9D1CF7EB-F20D-45FD-9A87-7BAF2C565E24",
+      "text" : "Đổi tên thành “Update AI agent”"
+    },
+    {
+      "date" : 820168666.692053,
+      "id" : "96ABADC2-75E7-4A44-A893-E4E42C277224",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820168801.871240,
+      "id" : "1F1A8013-EA03-42C5-9ACF-C573078BC043",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    }
+  ],
+  "id" : "E8D8E8FD-5DD7-4BD0-B7BC-55F8F3A4E961",
+  "notes" : "![Hình dán](images/7252E83D-F3ED-4B9F-92B9-F82930577C94.png)\nUpdate lại trạng thái AI Agent đang hoạt động thì icon logoi sẽ có animation thay vì icon ai kế bê",
+  "priority" : "normal",
+  "title" : "Update AI agent"
+}

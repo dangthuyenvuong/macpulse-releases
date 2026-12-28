@@ -1,6 +1,6 @@
 {
   "assignee" : "",
-  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820161016.133632,
   "history" : [
     {
@@ -27,10 +27,16 @@
       "date" : 820161174.575861,
       "id" : "22372FEB-2610-4998-AF34-DBB01D9FEFA1",
       "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820161582.432158,
+      "id" : "2AED8020-2F8A-431C-8A16-93F05D59768D",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "E1DD9FD9-9B37-4019-A92D-9BEF83B7AB9C",
   "notes" : "Khi tôi chuyển sang dự án khác và click vào bong bóng chat thì vẫn ở dự án cũ, click new chat thì dụ án cũng là dự án cũ mà không phải là dự án hiện tại",
   "priority" : "normal",
+  "progress" : 100,
   "title" : "Fix Lỗi bong bóng chat không new chat trên dự án hiện tại"
 }
