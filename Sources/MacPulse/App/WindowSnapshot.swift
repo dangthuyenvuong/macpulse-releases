@@ -26,6 +26,10 @@ enum WindowSnapshot {
         if ProcessInfo.processInfo.environment["MACPULSE_DATABASE_SHEET"] != nil {
             window = NSApp.windows.first { $0 is NSPanel && $0.isVisible } ?? window
         }
+        // So is the list of chats in the chat popup.
+        if ProcessInfo.processInfo.environment["MACPULSE_CHAT_BUBBLE_THREADS"] != nil {
+            window = NSApp.windows.first { $0.className.contains("Popover") && $0.isVisible } ?? window
+        }
         // So are the task dialog and the column settings.
         switch ProcessInfo.processInfo.environment["MACPULSE_BOARD_SCREEN"] {
         case "task":

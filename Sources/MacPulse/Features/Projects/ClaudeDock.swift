@@ -113,6 +113,9 @@ final class ClaudeDock {
     /// Whether this app's window is the one laid over the dock area.
     func isShowing(_ app: ChatApp) -> Bool { targetApp == app && docked[app] != nil }
 
+    /// Whether any app has been moved and not yet given back.
+    var hasDocked: Bool { !docked.isEmpty }
+
     func use(_ newApp: ChatApp) {
         guard newApp != targetApp else { return }
         retry?.cancel()
@@ -132,6 +135,10 @@ final class ClaudeDock {
 
     /// Brings the app forward, starting it if needed, then puts it in place.
     func show() {
+        #if DEBUG
+        // Nor bring them forward.
+        if ProcessInfo.processInfo.environment["MACPULSE_SNAPSHOT_PATH"] != nil { return }
+        #endif
         if let app {
             app.activate()
         } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: targetApp.bundleID) {
@@ -542,6 +549,7 @@ private final class WindowMover: @unchecked Sendable {
 /// Claude window is elsewhere or behind this one.
 struct ClaudeDockPanel: View {
     let app: ChatApp
+    var undockTitle = "Tách cửa sổ"
     let onUndock: () -> Void
     @State private var isAllowed = ClaudeDock.isAllowed
 
@@ -570,7 +578,7 @@ struct ClaudeDockPanel: View {
                     ClaudeDock.requestPermission()
                 }
             }
-            DetailActionButton(title: "Tách cửa sổ", icon: "xmark", action: onUndock)
+            DetailActionButton(title: undockTitle, icon: "xmark", action: onUndock)
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -592,6 +600,8 @@ private struct ScreenFrameReader: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 
     static func dismantleNSView(_ view: NSView, coordinator: ()) {
+        // Another dock area may have taken over before this one is gone.
+        guard ClaudeDock.shared.area === view || ClaudeDock.shared.area == nil else { return }
         ClaudeDock.shared.target = nil
         ClaudeDock.shared.area = nil
     }

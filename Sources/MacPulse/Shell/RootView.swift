@@ -18,6 +18,8 @@ struct RootView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // The Projects chat view already has the app in place.
+        .overlay { ChatBubble(isHidden: selection == .screen(.projects) && projects.chatApp != nil) }
         .overlay(alignment: .bottomTrailing) { UpdateBanner() }
         .background(Theme.windowBackground)
         .background(WindowCloseGuard())

@@ -1,0 +1,67 @@
+{
+  "assignee" : "",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
+  "created" : 820142610.007897,
+  "history" : [
+    {
+      "date" : 820142617.246361,
+      "id" : "94CA88E4-4143-47A4-99D7-227BA8A72AF8",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820142617.999974,
+      "id" : "FE1FA12F-115F-4D1C-89E5-02D4AF2E9256",
+      "text" : "Đổi tên thành “Cải tiến”"
+    },
+    {
+      "date" : 820142620.400279,
+      "id" : "330525BA-5F1F-4A17-AB35-C332AFFA9AC8",
+      "text" : "Đổi tên thành “Cải tiến AI”"
+    },
+    {
+      "date" : 820142625.196756,
+      "id" : "0EA7BEC3-1C0D-4EB4-913F-D6B3A8084E22",
+      "text" : "Đổi tên thành “Cải tiến AI agent, cho”"
+    },
+    {
+      "date" : 820142626.036597,
+      "id" : "FE588ADF-C54F-4D73-8EA8-87FEBD0A696B",
+      "text" : "Đổi tên thành “Cải tiến AI agent, cho phép”"
+    },
+    {
+      "date" : 820142628.161668,
+      "id" : "C115F61F-72BD-4FCD-9ABD-097DB6AD3B6E",
+      "text" : "Đổi tên thành “Cải tiến AI agent, cho phép mở ở”"
+    },
+    {
+      "date" : 820142629.087455,
+      "id" : "49431A3A-35DF-4DCA-B234-36FCCECF128A",
+      "text" : "Đổi tên thành “Cải tiến AI agent, cho phép mở ở mọi”"
+    },
+    {
+      "date" : 820142631.882151,
+      "id" : "9E134A7E-6F24-4286-9583-DD3B2664AA95",
+      "text" : "Đổi tên thành “Cải tiến AI agent, cho phép mở ở mọi nơi”"
+    },
+    {
+      "date" : 820142918.429172,
+      "id" : "CD51EE00-1871-44EE-AF69-1F521BC80DAE",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820143086.248244,
+      "id" : "FE5060B5-2019-40C9-AFEC-269DED2DC77D",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820143831.901777,
+      "id" : "C87573BA-2061-4B97-8736-566653CF408E",
+      "text" : "Chuyển sang “Hoàn thành”"
+    }
+  ],
+  "id" : "1234EE5C-CA5E-4600-855D-A19BA3B6920B",
+  "notes" : "Hiện tại muốn mở AI agent phải chuyển sang tab claude code hoặc chatgpt, nhưng nếu tôi muốn mở nó ở tab công việc nhưng không muốn tạo task, ví dụ tôi muốn hỏi AI gợi ý các chức năng mới cho ứng dụng thì phải quay lại tab chat AI, vì nó không thuộc task nào, bạn hãy update cho tôi như sau:\n- Thêm bong bóng chat AI, hover vào thì hiển thị 2 nền tảng hỗ trợ là claude code và chat gpt, user click vào cái nào thì hiển thị phần mền đó nhưng không được mất trạng thái của phần mền hiện tại, thêm hiệu ứng mở lên kiểu bóng bóng chat cho đẹp mắt",
+  "priority" : "normal",
+  "progress" : 100,
+  "title" : "Cải tiến AI agent, cho phép mở ở mọi nơi"
+}
