@@ -441,32 +441,37 @@ struct WorkCardTile: View {
 }
 
 /// A blue light that runs around the edge. It stands still when motion is reduced.
+/// It moves by distance along the edge, not by angle: an angular gradient on a wide card
+/// stretches the tail on the long sides and flashes it past the short ones.
 private struct RunningBorder: View {
     let cornerRadius: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
-            let turn = context.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: reduceMotion)) { context in
+            let head = context.date.timeIntervalSinceReferenceDate
                 .truncatingRemainder(dividingBy: 2.4) / 2.4
-            let shape = RoundedRectangle(cornerRadius: cornerRadius)
-            shape.strokeBorder(Theme.selection.opacity(reduceMotion ? 1 : 0.4), lineWidth: 2)
-                .overlay {
-                    if !reduceMotion {
-                        shape.strokeBorder(
-                            AngularGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0),
-                                    .init(color: Theme.iconBlue, location: 0.25),
-                                    .init(color: .white, location: 0.35),
-                                    .init(color: .clear, location: 0.36),
-                                ],
-                                center: .center, angle: .degrees(turn * 360)
-                            ),
-                            lineWidth: 2
-                        )
+            Canvas { graphics, size in
+                // Inset by half the line, so the stroke stays inside the card.
+                let edge = Path(
+                    roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1),
+                    cornerRadius: cornerRadius - 1
+                )
+                graphics.stroke(edge, with: .color(Theme.selection.opacity(reduceMotion ? 1 : 0.4)), lineWidth: 2)
+                guard !reduceMotion else { return }
+                // Layers of growing length that all end at the head add up to a smooth fade.
+                func light(_ color: Color, length: Double, layers: Int) {
+                    for layer in 1...layers {
+                        let start = head - length * Double(layer) / Double(layers)
+                        var part = edge.trimmedPath(from: max(start, 0), to: head)
+                        // The rest of a tail that reaches back over the start of the path.
+                        if start < 0 { part.addPath(edge.trimmedPath(from: 1 + start, to: 1)) }
+                        graphics.stroke(part, with: .color(color), lineWidth: 2)
                     }
                 }
+                light(Theme.iconBlue.opacity(0.16), length: 0.3, layers: 20)
+                light(Color.white.opacity(0.2), length: 0.06, layers: 6)
+            }
         }
         .allowsHitTesting(false)
     }
