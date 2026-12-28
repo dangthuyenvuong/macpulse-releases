@@ -182,6 +182,8 @@ final class ProjectsViewModel {
 
     /// The task whose window was just closed, lit on and off so it is easy to
     /// find again on the board.
+    /// The task whose window is open, marked on the board.
+    var openedCard: UUID?
     private(set) var flashingCard: UUID?
     private(set) var flashLit = false
     @ObservationIgnored private var flashTask: Task<Void, Never>?
