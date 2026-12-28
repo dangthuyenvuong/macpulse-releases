@@ -174,6 +174,26 @@ final class ProjectsViewModel {
         loadedBoardsID == id ? workBoards : nil
     }
 
+    /// The task whose window was just closed, lit on and off so it is easy to
+    /// find again on the board.
+    private(set) var flashingCard: UUID?
+    private(set) var flashLit = false
+    @ObservationIgnored private var flashTask: Task<Void, Never>?
+
+    func flashCard(_ id: UUID) {
+        flashTask?.cancel()
+        flashingCard = id
+        flashTask = Task {
+            for step in 0..<6 {
+                flashLit = step.isMultiple(of: 2)
+                try? await Task.sleep(for: .milliseconds(300))
+                if Task.isCancelled { return }
+            }
+            flashingCard = nil
+            flashLit = false
+        }
+    }
+
     func openCard(_ card: WorkCard, board: UUID) {
         guard let project = selectedProject, let boards = loadedBoards(of: project.id) else { return }
         let storage = try? Self.boardStore(project, projectsFile: store.fileURL)

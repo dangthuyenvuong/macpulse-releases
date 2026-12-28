@@ -44,6 +44,10 @@ struct MarkdownEditorView: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isContinuousSpellCheckingEnabled = false
         textView.smartInsertDeleteEnabled = false
+        // Suggested words get in the way of Vietnamese input tools, which delete
+        // and retype what was just written.
+        textView.isAutomaticTextCompletionEnabled = false
+        textView.inlinePredictionType = .no
         textView.textContainerInset = inset
         // A small inset keeps the caret at the start of a line from being cut off.
         if inset.width < 8 { container.lineFragmentPadding = 0 }
@@ -63,6 +67,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         textView.blocks = blocks
         textView.updateDragTypeRegistration()
         textView.string = text
+        context.coordinator.known = text
         context.coordinator.restyle(textView)
         return scrollView
     }
@@ -70,9 +75,12 @@ struct MarkdownEditorView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.onChange = onChange
         defer { if minHeight != nil { scrollView.invalidateIntrinsicContentSize() } }
-        guard let textView = scrollView.documentView as? MarkdownTextView, textView.string != text else {
-            return
-        }
+        // Only a change from outside is put in. While an input method composes a
+        // word the view is ahead of `text`, and writing that back erased the word.
+        guard let textView = scrollView.documentView as? MarkdownTextView, text != context.coordinator.known
+        else { return }
+        context.coordinator.known = text
+        guard textView.string != text else { return }
         textView.string = text
         context.coordinator.restyle(textView)
     }
@@ -94,6 +102,8 @@ struct MarkdownEditorView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var onChange: (String) -> Void
+        /// The text last handed to or taken from whoever holds this view.
+        var known = ""
         let slash = SlashMenu()
         /// A slash was just typed, so the menu may open.
         private var slashTyped = false
@@ -102,6 +112,7 @@ struct MarkdownEditorView: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? MarkdownTextView else { return }
+            known = textView.string
             onChange(textView.string)
             // Restyling would break a character still being composed by an input method.
             if !textView.hasMarkedText() { restyle(textView) }
@@ -269,6 +280,13 @@ final class MarkdownTextView: NSTextView {
     var styledText = ""
     var blocks: MarkdownBlockSupport?
     private var images: [String: NSImage] = [:]
+
+    /// Ending a composition changes no characters, so nothing else reports it.
+    override func unmarkText() {
+        let composing = hasMarkedText()
+        super.unmarkText()
+        if composing { didChangeText() }
+    }
 
     /// A picture kept with the document; anything else stays as its source.
     func image(at path: String) -> NSImage? {

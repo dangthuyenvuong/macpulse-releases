@@ -1,0 +1,51 @@
+{
+  "assignee" : "",
+  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "created" : 820140848.819326,
+  "history" : [
+    {
+      "date" : 820140852.099574,
+      "id" : "0AD5B612-E81F-46A0-A9C1-BB4B85A1AA23",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820140853.316643,
+      "id" : "924C31F2-9C45-4804-96E0-7E6644434BB1",
+      "text" : "Đổi tên thành “Update UI/”"
+    },
+    {
+      "date" : 820140854.997692,
+      "id" : "73E2303E-4064-44F2-B23B-AEFDEBD4D83C",
+      "text" : "Đổi tên thành “Update UI/UX cho”"
+    },
+    {
+      "date" : 820140855.817893,
+      "id" : "32581528-2ECB-4D51-89EC-450D6404BB62",
+      "text" : "Đổi tên thành “Update UI/UX cho phần”"
+    },
+    {
+      "date" : 820140856.922207,
+      "id" : "7E23E37A-D50E-4639-8F01-5B0AA67003A6",
+      "text" : "Đổi tên thành “Update UI/UX cho phần công”"
+    },
+    {
+      "date" : 820140859.153829,
+      "id" : "18F0E121-6F5B-49FD-A923-60455ADC28F4",
+      "text" : "Đổi tên thành “Update UI/UX cho phần công việc”"
+    },
+    {
+      "date" : 820141106.697247,
+      "id" : "03656430-08E9-4AD0-B34C-EFE9AE531393",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820141313.235609,
+      "id" : "CC6BD835-4A37-435F-AAE8-8AB80C4D1D48",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    }
+  ],
+  "id" : "FB1AB3D3-2CC8-4A87-AB7A-0AC96C79CBB4",
+  "notes" : "Phần công  việc đang có các lỗi sau:\n- Phải click button close thì mới tắt popup của task, hãy update click ở ngoài popup là tự tắt, khi tắt thì task item sẽ chóp tắt một lúc để user biết vừa thao tác với task nào\n- Phân nhập nội dung công việc của task đang có một lỗi với unikey rất khó chiụ, khi nhập text thì các từ đôi lúc tự biến mất, tôi không biết lỗi do unikey hay phần kiểm tra chính tả của text field, kiểm tra lại",
+  "priority" : "normal",
+  "title" : "Update UI/UX cho phần công việc"
+}

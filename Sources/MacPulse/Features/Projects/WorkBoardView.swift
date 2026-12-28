@@ -165,6 +165,7 @@ struct WorkBoardView: View {
         GeometryReader { proxy in
             let shown = board.cards
             let height = max(0, proxy.size.height - 16)
+            ScrollViewReader { scroller in
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(board.columns) { column in
@@ -188,6 +189,10 @@ struct WorkBoardView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+            }
+            .onChange(of: model.flashingCard) { _, id in
+                if let card = board.cards.first(where: { $0.id == id }) { scroller.scrollTo(card.columnID) }
+            }
             }
         }
     }
@@ -264,6 +269,7 @@ struct WorkBoardView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 GeometryReader { space in
+                    ScrollViewReader { scroller in
                     ScrollView {
                         LazyVStack(spacing: 8) {
                             ForEach(items) { card in
@@ -275,6 +281,11 @@ struct WorkBoardView: View {
                         .frame(maxWidth: .infinity, minHeight: space.size.height, alignment: .top)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { open(WorkCard(columnID: column.id)) }
+                    }
+                    // A closed task may sit out of sight, such as after a change of column.
+                    .onChange(of: model.flashingCard, initial: true) { _, id in
+                        if let id, items.contains(where: { $0.id == id }) { scroller.scrollTo(id) }
+                    }
                     }
                 }
             }
@@ -328,7 +339,10 @@ struct WorkBoardView: View {
 
     // Not a button: a button takes the drag for itself.
     private func cardView(_ card: WorkCard, column: WorkBoard.Column) -> some View {
-        WorkCardTile(card: card, chat: model.selectedProject.flatMap { model.chatState(ofTask: card.id, in: $0.id) })
+        WorkCardTile(
+            card: card, chat: model.selectedProject.flatMap { model.chatState(ofTask: card.id, in: $0.id) },
+            lit: model.flashingCard == card.id && model.flashLit
+        )
             .overlay(alignment: .top) {
                 if hoverCard == card.id {
                     Capsule().fill(BoardStyle.accent).frame(height: 2).offset(y: -5)
@@ -373,6 +387,7 @@ struct WorkBoardView: View {
 struct WorkCardTile: View {
     let card: WorkCard
     var chat: TaskChatState? = nil
+    var lit = false
     @State private var isHovered = false
 
     var body: some View {
@@ -412,6 +427,9 @@ struct WorkCardTile: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(isHovered ? 0.12 : 0.075), in: RoundedRectangle(cornerRadius: 8))
+        .background(BoardStyle.accent.opacity(lit ? 0.22 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(BoardStyle.accent.opacity(lit ? 1 : 0), lineWidth: 2) }
+        .animation(.easeInOut(duration: 0.2), value: lit)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
     }

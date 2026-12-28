@@ -10,10 +10,17 @@ extension Notification.Name {
 /// The window of one task. It is not modal: it can be moved aside and resized
 /// while the board and the rest of the app stay usable.
 final class WorkCardPanel: NSPanel {
+    /// Called once, when the window that was open goes.
+    var onClose: (() -> Void)?
+
     override func close() {
+        // A word still being composed by an input method is not saved otherwise.
+        (firstResponder as? NSTextView)?.unmarkText()
         NotificationCenter.default.post(name: .workCardWillClose, object: self)
         parent?.removeChildWindow(self)
         super.close()
+        onClose?()
+        onClose = nil
         // Later: the close may come from a button inside the content.
         DispatchQueue.main.async { [self] in contentViewController = nil }
     }
@@ -63,6 +70,7 @@ enum WorkCardWindow {
             panel.center()
         }
         panel.setFrameAutosaveName("workCard")
+        panel.onClose = { [weak model] in model?.flashCard(card.id) }
         current = panel
         projectID = project
         panel.makeKeyAndOrderFront(nil)
@@ -102,6 +110,17 @@ enum WorkCardWindow {
     private static func watchWindows() {
         guard !isWatching else { return }
         isWatching = true
+        // A click on the main window puts the task away, and still does what it
+        // was for. Popovers, sheets and other apps are not "outside".
+        NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            let window = event.window
+            MainActor.assumeIsolated {
+                guard let panel = current, panel.isVisible, panel.attachedSheet == nil,
+                      let window, window === mainWindow else { return }
+                panel.close()
+            }
+            return event
+        }
         let center = NotificationCenter.default
         // Let go before a drag begins, so the window shows all the way across.
         center.addObserver(forName: NSWindow.willMoveNotification, object: nil, queue: .main) { note in

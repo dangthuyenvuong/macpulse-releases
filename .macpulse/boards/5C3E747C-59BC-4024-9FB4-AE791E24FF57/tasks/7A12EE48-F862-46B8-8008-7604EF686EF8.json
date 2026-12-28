@@ -1,6 +1,6 @@
 {
   "assignee" : "",
-  "columnID" : "BDE04DAD-CFC3-4C90-A654-774D68F86141",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820140027.309151,
   "history" : [
     {
@@ -32,10 +32,21 @@
       "date" : 820140047.867003,
       "id" : "A0565E4D-8828-489C-9F90-0F833A38D5F7",
       "text" : "Đổi tên thành “Thêm AI agent vào công việc”"
+    },
+    {
+      "date" : 820140205.595793,
+      "id" : "00E7F585-57DA-43A0-9A7E-99056EA6F8AB",
+      "text" : "Đánh dấu hoàn thành"
+    },
+    {
+      "date" : 820140208.956632,
+      "id" : "8AB917C6-28C5-4ADD-B295-9EA90D8E09C2",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "7A12EE48-F862-46B8-8008-7604EF686EF8",
   "notes" : "",
   "priority" : "normal",
+  "progress" : 100,
   "title" : "Thêm AI agent vào công việc"
 }
