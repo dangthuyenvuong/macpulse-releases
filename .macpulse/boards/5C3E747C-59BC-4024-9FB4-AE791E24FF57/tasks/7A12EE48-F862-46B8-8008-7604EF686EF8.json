@@ -1,0 +1,41 @@
+{
+  "assignee" : "",
+  "columnID" : "BDE04DAD-CFC3-4C90-A654-774D68F86141",
+  "created" : 820140027.309151,
+  "history" : [
+    {
+      "date" : 820140030.140232,
+      "id" : "7E8522EF-E272-454F-90C0-755C632D96B4",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820140031.032052,
+      "id" : "C2227E78-C697-4B77-994D-31E29C104F36",
+      "text" : "Đổi tên thành “Thêm agent”"
+    },
+    {
+      "date" : 820140034.072199,
+      "id" : "D864AC3C-67BD-4272-AC09-DF6131912CD1",
+      "text" : "Đổi tên thành “Thêm AI”"
+    },
+    {
+      "date" : 820140035.436234,
+      "id" : "33A37D63-CA1B-4128-8196-E72A97D676CE",
+      "text" : "Đổi tên thành “Thêm AI agent vào”"
+    },
+    {
+      "date" : 820140043.494404,
+      "id" : "28EBC3CA-E265-4977-8D89-428379B2E8B4",
+      "text" : "Đổi tên thành “Thêm AI agent vào công”"
+    },
+    {
+      "date" : 820140047.867003,
+      "id" : "A0565E4D-8828-489C-9F90-0F833A38D5F7",
+      "text" : "Đổi tên thành “Thêm AI agent vào công việc”"
+    }
+  ],
+  "id" : "7A12EE48-F862-46B8-8008-7604EF686EF8",
+  "notes" : "",
+  "priority" : "normal",
+  "title" : "Thêm AI agent vào công việc"
+}

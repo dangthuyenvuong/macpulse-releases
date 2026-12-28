@@ -78,6 +78,8 @@ final class ProjectsViewModel {
     /// Which view the left column shows; each project keeps its own.
     private(set) var workBoards: WorkBoards?
     let boardSync = BoardSyncModel()
+    /// The chats of each project's tasks, as far as they have been read.
+    var taskLinks: [UUID: TaskLinks] = [:]
     private var loadedBoardsID: UUID?
     /// Whether the boards shown are in the project's .macpulse folder.
     @ObservationIgnored private var boardsAreSaved = false
@@ -238,7 +240,7 @@ final class ProjectsViewModel {
     private var editors: [UUID: EditorTabs] = [:]
     /// Terminals from the last run, started when their project is first shown.
     @ObservationIgnored private var pendingTerminals: [UUID: AppState.Terminals] = [:]
-    private let store: DevProjectStore
+    let store: DevProjectStore
 
     init(store: DevProjectStore = ProjectsViewModel.defaultStore()) {
         self.store = store
@@ -319,6 +321,7 @@ final class ProjectsViewModel {
             selections[project.id] = state.selection
             pendingTerminals[project.id] = state.terminals
             git.messages.merge(state.commitMessages ?? [:]) { current, _ in current }
+            git.tasks.merge(state.commitTaskIDs ?? [:]) { current, _ in current }
             databases.expanded.formUnion(state.databaseExpanded ?? [])
             databases.diagrams.merge(state.diagrams ?? [:]) { current, _ in current }
         }
@@ -399,6 +402,12 @@ final class ProjectsViewModel {
                 }
             }
             if !messages.isEmpty { state.commitMessages = messages }
+            let tasks = git.tasks.filter { repository, _ in
+                roots.contains {
+                    $0 == repository || $0.hasPrefix(repository + "/") || repository.hasPrefix($0 + "/")
+                }
+            }
+            if !tasks.isEmpty { state.commitTaskIDs = tasks }
             // Rows and diagrams are named after their connection.
             let connections = databases.connections(of: project.id).map(\.id.uuidString)
             let open = databases.expanded.filter { key in connections.contains { key.hasPrefix($0) } }
@@ -658,7 +667,8 @@ final class ProjectsViewModel {
     func forget(_ id: UUID) {
         guard !isOpen(id) else { return }
         // The boards in the project folder stay: forgetting never touches it.
-        for file in WorkBoardStore.supportFiles(projectsFile: store.fileURL, project: id)
+        let links = TaskLinks.file(projectsFile: store.fileURL, project: id)
+        for file in WorkBoardStore.supportFiles(projectsFile: store.fileURL, project: id) + [links]
         where FileManager.default.fileExists(atPath: file.path) {
             do { try FileManager.default.trashItem(at: file, resultingItemURL: nil) }
             catch { errorMessage = error.localizedDescription; return }
@@ -667,6 +677,7 @@ final class ProjectsViewModel {
             loadedBoardsID = nil
             workBoards = nil
         }
+        taskLinks[id] = nil
         databases.removeAll(of: id)
         scripts.removeAll(of: id)
         list.forget(id)

@@ -58,11 +58,26 @@ public struct GitRepository: Sendable {
             ? [] : Set(lines(["rev-list", "--max-count=200", "@{upstream}..HEAD"]))
         return lines(["log", "--max-count=30", "--no-show-signature",
                       "--format=%H%x1f%s%x1f%an%x1f%ar", "HEAD"]).compactMap { line in
-            let parts = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
-            guard parts.count == 4 else { return nil }
-            return GitCommit(id: parts[0], subject: parts[1], author: parts[2], relativeDate: parts[3],
-                             isUnpushed: unpushed.contains(parts[0]))
+            guard var commit = Self.commit(line) else { return nil }
+            commit.isUnpushed = unpushed.contains(commit.id)
+            return commit
         }
+    }
+
+    /// The commits of every branch and tag whose message names a task, newest first.
+    public func commits(task: UUID) -> [GitCommit] {
+        // HEAD by name is an error before the first commit.
+        guard !lines(["rev-parse", "--verify", "--quiet", "HEAD"]).isEmpty else { return [] }
+        return lines(["log", "--max-count=50", "--no-show-signature", "--regexp-ignore-case",
+                      "--fixed-strings", "--grep=\(TaskPrompt.trailer(task))",
+                      "--format=%H%x1f%s%x1f%an%x1f%ar", "HEAD", "--branches", "--remotes", "--tags"])
+            .compactMap { Self.commit($0) }
+    }
+
+    private static func commit(_ line: String) -> GitCommit? {
+        let parts = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 4 else { return nil }
+        return GitCommit(id: parts[0], subject: parts[1], author: parts[2], relativeDate: parts[3])
     }
 
     private func operation() -> GitOperation? {
@@ -136,17 +151,52 @@ public struct GitRepository: Sendable {
     // MARK: - Commits
 
     /// An empty message keeps the one git prepared: when amending, or finishing a merge.
-    public func commit(message: String, amend: Bool = false, cancellation: GitCancellation? = nil) throws {
+    public func commit(
+        message: String, amend: Bool = false, tasks: [UUID] = [], cancellation: GitCancellation? = nil
+    ) throws {
         let message = message.trimmingCharacters(in: .whitespacesAndNewlines)
         var arguments = ["commit"]
         if amend { arguments.append("--amend") }
+        // Git places it with the other trailers, also in a message it prepared.
+        // One line for each task, and none twice when amending.
+        for task in tasks { arguments += ["--trailer", TaskPrompt.trailer(task)] }
+        if !tasks.isEmpty { arguments = ["-c", "trailer.ifexists=addIfDifferent"] + arguments }
         arguments += message.isEmpty ? ["--no-edit"] : ["-F", "-"]
         try git(arguments, input: message.isEmpty ? nil : Data(message.utf8), cancellation: cancellation)
+    }
+
+    /// The whole message of a commit.
+    public func message(of id: String) -> String {
+        text(["log", "-1", "--no-show-signature", "--format=%B", id])
     }
 
     /// Takes back the last commit and leaves its changes staged.
     public func undoLastCommit() throws {
         try git(["reset", "--soft", "HEAD~1"])
+    }
+
+    /// Takes back a commit that was not pushed, and those after it. Their changes
+    /// stay staged. Returns the commit's message.
+    public func undoCommits(from id: String) throws -> String {
+        try checkName(id)
+        let parent = id + "~1"
+        guard !lines(["rev-parse", "--verify", "--quiet", parent]).isEmpty else {
+            throw GitError("Không hoàn tác được commit đầu tiên của repository.")
+        }
+        guard lines(["rev-list", "--max-count=1", id, "^HEAD"]).isEmpty else {
+            throw GitError("Commit này không nằm trên nhánh hiện tại.")
+        }
+        // Undoing a merge this way would leave everything it brought in as changes.
+        guard lines(["rev-list", "--merges", "--max-count=1", "\(parent)..HEAD"]).isEmpty else {
+            throw GitError("Có commit merge trong đoạn cần hoàn tác. Hãy làm việc này bằng terminal.")
+        }
+        if !lines(["rev-parse", "--verify", "--quiet", "@{upstream}"]).isEmpty,
+           lines(["rev-list", "--max-count=1", id, "^@{upstream}"]).isEmpty {
+            throw GitError("Commit này đã được push.")
+        }
+        let message = message(of: id)
+        try git(["reset", "--soft", parent])
+        return message
     }
 
     public func continueOperation(_ operation: GitOperation, cancellation: GitCancellation? = nil) throws {
@@ -255,6 +305,14 @@ public struct GitRepository: Sendable {
               output.status == 0
         else { return [] }
         return output.text.split(separator: "\n").map(String.init)
+    }
+
+    /// The output as written, blank lines included.
+    private func text(_ arguments: [String]) -> String {
+        guard let output = try? GitProcess.run(["--no-optional-locks"] + arguments, in: root),
+              output.status == 0
+        else { return "" }
+        return output.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func failure(_ output: GitOutput) -> GitError {

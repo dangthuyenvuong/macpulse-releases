@@ -115,6 +115,8 @@ public struct AppState: Codable, Equatable, Sendable {
         public var drafts: [String: Draft]?
         /// Unfinished commit messages, keyed by repository root.
         public var commitMessages: [String: String]?
+        /// The tasks picked for the next commit, keyed by repository root.
+        public var commitTaskIDs: [String: [UUID]]?
         /// Open rows of the database tree.
         public var databaseExpanded: [String]?
         /// Where tables were dragged to, by diagram and then table.

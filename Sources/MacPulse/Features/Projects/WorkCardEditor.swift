@@ -6,6 +6,8 @@ import SwiftUI
 /// left empty is never stored.
 struct WorkCardEditor: View {
     let board: WorkBoard
+    let model: ProjectsViewModel
+    let projectID: UUID
     /// Where pictures in the description are kept; nil when there is nowhere.
     let blocks: MarkdownBlockSupport?
     let change: ((inout WorkBoard) -> Void) -> Bool
@@ -20,10 +22,12 @@ struct WorkCardEditor: View {
     @FocusState private var focusedItem: UUID?
     @State private var choosingStatus = false
 
-    init(card: WorkCard, board: WorkBoard, blocks: MarkdownBlockSupport?,
+    init(card: WorkCard, board: WorkBoard, model: ProjectsViewModel, projectID: UUID, blocks: MarkdownBlockSupport?,
          change: @escaping ((inout WorkBoard) -> Void) -> Bool, close: @escaping () -> Void) {
         _card = State(initialValue: card)
         self.board = board
+        self.model = model
+        self.projectID = projectID
         self.blocks = blocks
         self.change = change
         self.close = close
@@ -52,6 +56,16 @@ struct WorkCardEditor: View {
                     VStack(alignment: .leading, spacing: 0) {
                         if card.archived != nil { archivedBanner }
                         properties
+                        // A task that is not stored yet has no file to hand over.
+                        if stored != nil {
+                            TaskChatSection(
+                                model: model, project: projectID, task: card.id, archived: card.archived != nil
+                            ) { app in
+                                save()
+                                if !saveFailed { model.assign(card, board: board.id, project: projectID, to: app) }
+                            }
+                            .padding(.top, 16)
+                        }
                         Divider().padding(.top, 24).padding(.bottom, 12)
                         if hasChecklist { checklist.padding(.bottom, 8) }
                         description(height: max(240, height - 380))

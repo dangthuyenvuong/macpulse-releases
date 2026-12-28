@@ -24,6 +24,7 @@ extension ProjectsViewModel {
                 for app in ChatApp.allCases {
                     let found = await catalog(app).activity()
                     if chatActivity[app] != found { chatActivity[app] = found }
+                    adoptTaskChats(await catalog(app).taskChats(), app: app)
                     if isWatching(app), let focused = await catalog(app).focusedSession() {
                         markChatSeen(focused.id, app: app)
                     }

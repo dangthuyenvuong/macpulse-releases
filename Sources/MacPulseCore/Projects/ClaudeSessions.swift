@@ -21,6 +21,7 @@ public actor ClaudeCatalog: ChatCatalog {
     private struct Head {
         var directory: String?
         var title: String?
+        var task: UUID?
     }
 
     private struct File {
@@ -164,6 +165,20 @@ public actor ClaudeCatalog: ChatCatalog {
         .sorted { $0.id < $1.id }
     }
 
+    /// The task named in the first message of each recently used chat that has one.
+    public func taskChats() -> [String: UUID] {
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: transcripts, includingPropertiesForKeys: nil
+        )) ?? []
+        let recent = folders.prefix(500).flatMap { files(in: $0) }
+            .filter { Date().timeIntervalSince($0.date) < ChatActivity.unreadLifetime }
+            .sorted { $0.date > $1.date }
+            .prefix(Self.maxSessions)
+        var result: [String: UUID] = [:]
+        for file in recent { result[file.id] = head(of: file).task }
+        return result
+    }
+
     /// The chat the desktop app showed last, which is the open one, and when it
     /// was brought up.
     public func focusedSession() -> (id: String, date: Date)? {
@@ -267,7 +282,8 @@ public actor ClaudeCatalog: ChatCatalog {
                 }
             }
         }
-        head.title = (named ?? suggested ?? asked).flatMap(Self.oneLine)
+        head.title = (named ?? suggested ?? asked.map(TaskPrompt.title)).flatMap(Self.oneLine)
+        head.task = asked.flatMap(TaskPrompt.taskID)
         cache[file.url] = (file.date, head)
         return head
     }

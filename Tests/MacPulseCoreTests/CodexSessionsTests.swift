@@ -23,14 +23,14 @@ struct CodexSessionsTests {
         run("""
             CREATE TABLE threads (id TEXT, cwd TEXT, name TEXT, title TEXT, preview TEXT, recency_at_ms INTEGER,
                 is_pinned INTEGER, archived INTEGER, rollout_path TEXT, source TEXT, thread_source TEXT,
-                thread_section_id TEXT);
+                thread_section_id TEXT, first_user_message TEXT);
             CREATE TABLE thread_sections (id TEXT, name TEXT)
             """)
         func add(_ id: String, name: String = "", recency: Int, pinned: Int = 0, source: String = "vscode",
                  rollout: String = "/nowhere") {
             run("""
                 INSERT INTO threads VALUES ('\(id)', '/w/shop', '\(name)', 'first line', 'hi', \(recency),
-                    \(pinned), 0, '\(rollout)', '\(source)', 'user', NULL)
+                    \(pinned), 0, '\(rollout)', '\(source)', 'user', NULL, '')
                 """)
         }
         add(ids[0], recency: 1000, pinned: 1)
@@ -59,6 +59,9 @@ struct CodexSessionsTests {
         #expect(sessions.map(\.title) == ["first line", "Named", "first line"])
         #expect(sessions.first?.desktopURL?.absoluteString == "codex://threads/\(ids[0])")
         #expect(await catalog.busySessionIDs() == [ids[1]])
+        let task = UUID()
+        run("UPDATE threads SET first_user_message = 'Làm task\n[macpulse-task:\(task)]' WHERE id = '\(ids[2])'")
+        #expect(await catalog.taskChats() == [ids[2]: task])
     }
 
     @Test("A turn is running until it completes or is stopped")

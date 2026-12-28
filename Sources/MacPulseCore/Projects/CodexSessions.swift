@@ -91,6 +91,22 @@ public actor CodexCatalog: ChatCatalog {
         }.prefix(Self.maxSessions))
     }
 
+    public func taskChats() -> [String: UUID] {
+        let query = """
+            SELECT id, substr(first_user_message, instr(first_user_message, '[macpulse-task:'), 60)
+            FROM threads
+            WHERE instr(first_user_message, '[macpulse-task:') > 0 AND source NOT LIKE '{%'
+              AND COALESCE(thread_source, '') NOT IN ('subagent', 'guardian_review')
+            ORDER BY recency_at_ms DESC LIMIT 200
+            """
+        let found = rows(query) { row in
+            let id = Self.text(row, 0)
+            return TaskPrompt.taskID(in: Self.text(row, 1))
+                .flatMap { task in UUID(uuidString: id).map { _ in (id, task) } }
+        }
+        return Dictionary(found.compactMap { $0 }) { first, _ in first }
+    }
+
     public func busySessionIDs() -> Set<String> {
         let earliest = Date().addingTimeInterval(-Self.turnTimeout)
         var result: Set<String> = []
@@ -347,7 +363,7 @@ public actor CodexCatalog: ChatCatalog {
             """
         return rows(query) { row in
             let id = Self.text(row, 0)
-            let title = Self.text(row, 2).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let title = TaskPrompt.title(Self.text(row, 2)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
             // The id goes into links and a shell.
             guard UUID(uuidString: id) != nil, !title.isEmpty else { return nil }
             return Thread(

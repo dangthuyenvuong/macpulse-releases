@@ -1,0 +1,167 @@
+import Foundation
+
+/// What a chat started for a task is told, and how it is recognised again.
+public enum TaskPrompt {
+    private static let mark = "[macpulse-task:"
+
+    /// The files are named by their full paths: an AI may work in a worktree,
+    /// whose `.macpulse` is another copy. The mark comes early, where an app that
+    /// keeps only the start of a message still has it.
+    public static func text(for card: WorkCard, taskFile: String, rules: String) -> String {
+        // A title can come from a server or someone else's repository.
+        let title = card.title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return """
+        Làm task "\(title.prefix(80))".
+        \(mark)\(card.id.uuidString)]
+        Đọc file: \(taskFile)
+        Quy tắc: \(rules)
+        Khi commit, thêm dòng: \(trailer(card.id))
+        """
+    }
+
+    /// The line that ties a commit to a task, at the end of its message. It goes
+    /// wherever git takes the commit.
+    public static func trailer(_ task: UUID) -> String {
+        "MacPulse-Task: \(task.uuidString)"
+    }
+
+    /// A title without the mark and what follows it, for a chat with no better name.
+    public static func title(_ message: String) -> String {
+        guard let start = message.range(of: mark) else { return message }
+        return String(message[..<start.lowerBound])
+    }
+
+    /// The task a first message was written for.
+    public static func taskID(in message: String) -> UUID? {
+        guard let start = message.range(of: mark),
+              let end = message[start.upperBound...].prefix(37).firstIndex(of: "]")
+        else { return nil }
+        return UUID(uuidString: String(message[start.upperBound..<end]))
+    }
+}
+
+/// The list of picked tasks in a commit message.
+public enum TaskCommitMessage {
+    /// A commit's message without its task lines, and the tasks they named, to
+    /// write it again.
+    public static func split(_ message: String) -> (text: String, tasks: [UUID]) {
+        let prefix = "MacPulse-Task: "
+        var tasks: [UUID] = []
+        let kept = message.components(separatedBy: "\n").filter { line in
+            guard line.hasPrefix(prefix), let id = UUID(uuidString: String(line.dropFirst(prefix.count))) else { return true }
+            tasks.append(id)
+            return false
+        }
+        return (kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), tasks)
+    }
+
+    /// Swaps the lines of the tasks picked before for those picked now. What the
+    /// user wrote stays, and the list keeps its place.
+    public static func update(_ message: String, from old: [String], to new: [String]) -> String {
+        func line(_ title: String) -> String {
+            "- " + title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        var lines = message.isEmpty ? [] : message.components(separatedBy: "\n")
+        var place: Int?
+        for title in old {
+            guard let index = lines.firstIndex(of: line(title)) else { continue }
+            lines.remove(at: index)
+            place = min(place ?? index, index)
+        }
+        if !new.isEmpty {
+            if place == nil, lines.last?.isEmpty == false { lines.append("") }
+            lines.insert(contentsOf: new.map(line), at: min(place ?? lines.count, lines.count))
+        }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// A chat working on a task.
+public struct TaskChat: Codable, Hashable, Sendable {
+    public let app: String
+    public let id: String
+
+    public init(app: ChatApp, id: String) {
+        self.app = app.rawValue
+        self.id = id
+    }
+
+    public var chatApp: ChatApp? { ChatApp(rawValue: app) }
+}
+
+/// The chats of each task of one project. They exist on this machine only, so
+/// this is kept beside the projects list and never in the project.
+public struct TaskLinks: Codable, Equatable, Sendable {
+    /// Keyed by task id, in the order they were linked.
+    private var tasks: [String: [TaskChat]] = [:]
+    /// Taken off by hand, so the mark in the chat does not bring them back.
+    private var removed: Set<TaskChat> = []
+
+    /// Tasks handed to a chat from here: only their marks are believed.
+    private var expected: Set<String> = []
+
+    public init() {}
+
+    public mutating func expect(_ task: UUID) {
+        expected.insert(task.uuidString)
+    }
+
+    public func chats(of task: UUID) -> [TaskChat] {
+        tasks[task.uuidString] ?? []
+    }
+
+    /// The task a chat was linked to.
+    public func task(of chat: TaskChat) -> UUID? {
+        tasks.first { $0.value.contains(chat) }.flatMap { UUID(uuidString: $0.key) }
+    }
+
+    /// Links a chat by hand: it leaves any other task.
+    public mutating func link(_ chat: TaskChat, to task: UUID) {
+        removed.remove(chat)
+        detach(chat)
+        tasks[task.uuidString, default: []].append(chat)
+    }
+
+    /// Links a chat whose first message names a task, unless the user has said
+    /// otherwise. True when this is new.
+    public mutating func adopt(_ chat: TaskChat, to task: UUID) -> Bool {
+        guard expected.contains(task.uuidString), !removed.contains(chat), self.task(of: chat) == nil
+        else { return false }
+        tasks[task.uuidString, default: []].append(chat)
+        return true
+    }
+
+    public mutating func unlink(_ chat: TaskChat) {
+        removed.insert(chat)
+        detach(chat)
+    }
+
+    private mutating func detach(_ chat: TaskChat) {
+        for (key, chats) in tasks where chats.contains(chat) {
+            let rest = chats.filter { $0 != chat }
+            tasks[key] = rest.isEmpty ? nil : rest
+        }
+    }
+
+    // MARK: - File
+
+    public static func file(projectsFile: URL, project: UUID) -> URL {
+        projectsFile.deletingLastPathComponent()
+            .appendingPathComponent("task-links/\(project.uuidString).json")
+    }
+
+    /// Empty when nothing is saved. A file that cannot be read throws, so that it
+    /// is not then written over.
+    public static func load(_ url: URL) throws -> TaskLinks {
+        guard FileManager.default.fileExists(atPath: url.path) else { return TaskLinks() }
+        return try JSONDecoder().decode(TaskLinks.self, from: Data(contentsOf: url))
+    }
+
+    public func save(_ url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+}

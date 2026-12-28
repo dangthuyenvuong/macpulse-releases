@@ -146,7 +146,9 @@ private struct WorkCardContent: View {
     var body: some View {
         Group {
             if let board = live.boards.first(where: { $0.id == boardID }) {
-                WorkCardEditor(card: card, board: board, blocks: blocks, change: change) {
+                WorkCardEditor(
+                    card: card, board: board, model: model, projectID: projectID, blocks: blocks, change: change
+                ) {
                     WorkCardWindow.current?.close()
                 }
                 .id(card.id)

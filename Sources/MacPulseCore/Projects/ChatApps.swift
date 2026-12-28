@@ -11,12 +11,15 @@ public enum ChatApp: String, CaseIterable, Sendable {
     /// The ChatGPT app is the former Codex app and kept its identifier.
     public var bundleID: String { self == .claude ? "com.anthropic.claudefordesktop" : "com.openai.codex" }
 
-    /// Starts a new chat for a folder in the desktop app.
-    public func newChatURL(folder: String) -> URL? {
+    /// Starts a new chat for a folder in the desktop app. A prompt is only filled
+    /// in: the user sends it.
+    public func newChatURL(folder: String, prompt: String? = nil) -> URL? {
         // Everything else is escaped: the app would read a bare "+" as a space.
         let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
         let base = self == .claude ? "claude://code/new?folder=" : "codex://threads/new?path="
-        return folder.addingPercentEncoding(withAllowedCharacters: plain).flatMap { URL(string: base + $0) }
+        let text = prompt.flatMap { $0.addingPercentEncoding(withAllowedCharacters: plain) }
+        let extra = text.map { (self == .claude ? "&q=" : "&prompt=") + $0 } ?? ""
+        return folder.addingPercentEncoding(withAllowedCharacters: plain).flatMap { URL(string: base + $0 + extra) }
     }
 
     /// Shows a chat in the desktop app. Only a real id goes into the link.
@@ -79,6 +82,8 @@ public protocol ChatCatalog: Sendable {
     func busySessionIDs() async -> Set<String>
     /// The chats working or lately finished, of every project.
     func activity() async -> [ChatActivity]
+    /// The task named in the first message of each recently used chat that has one.
+    func taskChats() async -> [String: UUID]
     /// The chat the desktop app showed last, and when it was brought up.
     func focusedSession() async -> (id: String, date: Date)?
 }

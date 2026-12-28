@@ -26,6 +26,8 @@ final class SourceControlModel {
     /// Unfinished commit messages, keyed by repository root.
     var messages: [String: String] = [:]
     var amends: Set<String> = []
+    /// The tasks the next commit is for, keyed by repository root.
+    var tasks: [String: [UUID]] = [:]
     var shownHistories: Set<String> = []
     private(set) var selection: GitDiffSelection?
     private(set) var diff: GitDiff?
@@ -214,6 +216,7 @@ final class SourceControlModel {
         let root = repository.root
         let message = messages[root] ?? ""
         let amend = amends.contains(root)
+        let picked = tasks[root] ?? []
         var stagesAll = false
         if repository.state.staged.isEmpty, !amend, repository.operation == nil {
             guard confirm(
@@ -228,10 +231,11 @@ final class SourceControlModel {
         let stageFirst = stagesAll
         perform("Đang commit…", in: root, then: { [self] in
             messages[root] = nil
+            tasks[root] = nil
             amends.remove(root)
         }) { repository, cancellation in
             if stageFirst { try repository.stageAll() }
-            try repository.commit(message: message, amend: amend, cancellation: cancellation)
+            try repository.commit(message: message, amend: amend, tasks: picked, cancellation: cancellation)
             guard after != .nothing else { return }
             if let branch = state.branch, state.upstream == nil {
                 guard let remote = repository.defaultRemote(among: remotes) else { throw GitError("Đã commit, nhưng repository chưa có remote để push.") }
@@ -337,17 +341,44 @@ final class SourceControlModel {
         perform("Đang lấy lại stash…", in: root) { repository, _ in try repository.popStash() }
     }
 
-    func undoLastCommit(_ repository: GitSnapshot) {
-        guard let commit = repository.history.first else { return }
-        var message = "“\(commit.subject)” được gỡ, các thay đổi của nó vẫn ở trạng thái đã stage."
+    /// Undoes a commit of the history, with those made after it.
+    func undoCommit(_ commit: GitCommit, in repository: GitSnapshot) {
+        guard let index = repository.history.firstIndex(where: { $0.id == commit.id }) else { return }
+        var message = index == 0
+            ? "“\(commit.subject)” được gỡ, các thay đổi của nó vẫn ở trạng thái đã stage."
+            : "\(index + 1) commit, từ “\(commit.subject)” đến mới nhất, được gỡ. Thay đổi của chúng vẫn ở trạng thái đã stage."
         if !commit.isUnpushed, repository.state.upstream != nil {
             message += " Commit này đã được push, lần push sau sẽ cần force."
         }
-        guard confirm("Hoàn tác commit cuối?", message, action: "Hoàn tác commit") else { return }
+        guard confirm("Hoàn tác commit?", message, action: "Hoàn tác") else { return }
         let root = repository.root
+        // The last commit may be taken back even when it was pushed.
+        let isLast = index == 0
+        let written = Written()
         perform("Đang hoàn tác…", in: root, then: { [self] in
-            if messages[root]?.isEmpty != false { messages[root] = commit.subject }
-        }) { repository, _ in try repository.undoLastCommit() }
+            // Its message comes back, to commit again.
+            guard messages[root]?.isEmpty != false else { return }
+            let (text, picked) = TaskCommitMessage.split(written.message)
+            messages[root] = text
+            if !picked.isEmpty { tasks[root] = picked }
+        }) { repository, _ in
+            if isLast {
+                written.message = repository.message(of: commit.id)
+                try repository.undoLastCommit()
+            } else {
+                written.message = try repository.undoCommits(from: commit.id)
+            }
+        }
+    }
+
+    /// Carries a message out of the background work; read only after it ends.
+    private final class Written: @unchecked Sendable {
+        var message = ""
+    }
+
+    func undoLastCommit(_ repository: GitSnapshot) {
+        guard let commit = repository.history.first else { return }
+        undoCommit(commit, in: repository)
     }
 
     func continueOperation(_ operation: GitOperation, in root: String) {

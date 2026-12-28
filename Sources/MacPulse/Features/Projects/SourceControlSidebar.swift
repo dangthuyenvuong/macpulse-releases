@@ -10,11 +10,33 @@ struct SourceControlSidebar: View {
     @FocusState private var editingRoot: String?
     /// How many rows of each changes list have been scrolled to.
     @State private var limits: [String: Int] = [:]
+    @State private var targets: [WorkCard] = []
+    /// The repository whose task list is open.
+    @State private var choosingTasks: String?
     private static let pageSize = 100
 
     private var git: SourceControlModel { model.git }
 
     var body: some View {
+        list.task(id: project.id) {
+            // Boards change from outside: the task window, an AI, git.
+            while !Task.isCancelled {
+                if let found = await model.commitTargets(of: project.id) {
+                    targets = found
+                    // A task finished or removed since is not committed for.
+                    let ids = Set(found.map(\.id))
+                    for root in git.repositories.map(\.root) {
+                        guard let picked = git.tasks[root] else { continue }
+                        let kept = picked.filter(ids.contains)
+                        if kept != picked { git.tasks[root] = kept.isEmpty ? nil : kept }
+                    }
+                }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    @ViewBuilder private var list: some View {
         if !git.repositories.isEmpty {
             ScrollView {
                 // The header of the repository being scrolled through stays on top.
@@ -295,25 +317,9 @@ struct SourceControlSidebar: View {
                 .font(.system(size: 11.5))
             }
 
-            TextField(
-                state.branch.map { "Nội dung commit (⌘↩ để commit vào \($0))" }
-                    ?? "Nội dung commit (⌘↩ để commit)",
-                text: Binding(get: { git.messages[root] ?? "" }, set: { git.messages[root] = $0 }),
-                axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: 12))
-            .lineLimit(2...8)
-            .padding(7)
-            .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6)
-                .stroke(editingRoot == root ? Theme.selection : Theme.cardBorder))
-            .focused($editingRoot, equals: root)
-            .onKeyPress(keys: [.return]) { press in
-                guard press.modifiers.contains(.command) else { return .ignored }
-                git.commit(repository)
-                return .handled
-            }
+            messageField(repository)
+
+            if !targets.isEmpty { taskPicker(root) }
 
             HStack(spacing: 4) {
                 Button {
@@ -348,6 +354,106 @@ struct SourceControlSidebar: View {
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
+    }
+
+    /// Return starts a new line; ⌘↩ commits.
+    private func messageField(_ repository: GitSnapshot) -> some View {
+        let root = repository.root
+        let text = git.messages[root] ?? ""
+        let hint = repository.state.branch.map { "Nội dung commit (⌘↩ để commit vào \($0))" }
+            ?? "Nội dung commit (⌘↩ để commit)"
+
+        // The hidden copy gives the editor the height of what is written.
+        return Text(text.isEmpty ? hint : text + " ")
+            .lineLimit(2...10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 5)
+            .frame(minHeight: 32, alignment: .top)
+            .hidden()
+            .overlay(alignment: .topLeading) {
+                TextEditor(text: Binding(get: { git.messages[root] ?? "" }, set: { git.messages[root] = $0 }))
+                    .scrollContentBackground(.hidden)
+                    .scrollIndicators(.never)
+                    .focused($editingRoot, equals: root)
+                    .onKeyPress(keys: [.return]) { press in
+                        guard press.modifiers.contains(.command) else { return .ignored }
+                        git.commit(repository)
+                        return .handled
+                    }
+                    .accessibilityLabel("Nội dung commit")
+            }
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(hint)
+                        .foregroundStyle(Theme.tertiaryText)
+                        .padding(.horizontal, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .font(.system(size: 12))
+            .padding(.vertical, 7)
+            .padding(.horizontal, 2)
+            .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6)
+                .stroke(editingRoot == root ? Theme.selection : Theme.cardBorder))
+    }
+
+    private func taskPicker(_ root: String) -> some View {
+        let picked = git.tasks[root] ?? []
+        let title = picked.count > 1 ? "\(picked.count) task"
+            : targets.first { $0.id == picked.first }.map(taskName) ?? "Không gắn task"
+
+        return HStack(spacing: 6) {
+            Text("Task")
+            Button { choosingTasks = root } label: {
+                HStack {
+                    Text(title).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.down").font(.system(size: 9))
+                }
+            }
+            // Stays open while several are ticked.
+            .popover(isPresented: Binding(
+                get: { choosingTasks == root },
+                set: { if !$0 { choosingTasks = nil } }
+            ), arrowEdge: .bottom) { taskList(root) }
+        }
+        .controlSize(.small)
+        .font(.system(size: 11.5))
+    }
+
+    private func taskList(_ root: String) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(targets) { card in
+                    Toggle(taskName(card), isOn: Binding(
+                        get: { git.tasks[root]?.contains(card.id) == true },
+                        set: { pick(card.id, $0, in: root) }
+                    ))
+                    .toggleStyle(.checkbox)
+                }
+            }
+            .font(.system(size: 12))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+        }
+        .frame(width: 280)
+        .frame(maxHeight: 300)
+    }
+
+    /// The message lists the picked tasks by name.
+    private func pick(_ task: UUID, _ on: Bool, in root: String) {
+        let old = git.tasks[root] ?? []
+        let new = on ? old + [task] : old.filter { $0 != task }
+        func titles(_ ids: [UUID]) -> [String] {
+            ids.compactMap { id in targets.first { $0.id == id }.map(taskName) }
+        }
+        git.tasks[root] = new.isEmpty ? nil : new
+        git.messages[root] = TaskCommitMessage.update(git.messages[root] ?? "", from: titles(old), to: titles(new))
+    }
+
+    private func taskName(_ card: WorkCard) -> String {
+        card.title.isEmpty ? "Chưa đặt tên" : String(card.title.prefix(60))
     }
 
     /// The next step once there is nothing to commit, as VS Code offers it.
@@ -528,6 +634,14 @@ struct SourceControlSidebar: View {
                                 .foregroundStyle(Theme.iconBlue)
                                 .accessibilityLabel("Chưa push")
                         }
+                        // Without an upstream, only the newest is offered.
+                        if commit.isUnpushed
+                            || (repository.state.upstream == nil && commit.id == repository.history.first?.id) {
+                            IconButton(title: "Hoàn tác đến trước commit này", icon: "arrow.uturn.backward") {
+                                git.undoCommit(commit, in: repository)
+                            }
+                            .disabled(git.isBusy(repository.root))
+                        }
                     }
                     .font(.system(size: 12))
                     Text("\(commit.id.prefix(7)) · \(commit.author) · \(commit.relativeDate)")
@@ -543,6 +657,9 @@ struct SourceControlSidebar: View {
                     Button("Sao chép mã commit") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(commit.id, forType: .string)
+                    }
+                    if commit.isUnpushed {
+                        Button("Hoàn tác đến trước commit này…") { git.undoCommit(commit, in: repository) }
                     }
                 }
             }

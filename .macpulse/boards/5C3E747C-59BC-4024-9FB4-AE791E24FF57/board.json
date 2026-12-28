@@ -9,6 +9,10 @@
       "name" : "Đang làm"
     },
     {
+      "id" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+      "name" : "Kiểm tra lại"
+    },
+    {
       "id" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
       "name" : "Hoàn thành"
     }
@@ -16,6 +20,7 @@
   "id" : "5C3E747C-59BC-4024-9FB4-AE791E24FF57",
   "name" : "Công việc",
   "taskOrder" : [
-    "BC0E334C-1345-457C-A427-AD85770D21B2"
+    "BC0E334C-1345-457C-A427-AD85770D21B2",
+    "7A12EE48-F862-46B8-8008-7604EF686EF8"
   ]
 }

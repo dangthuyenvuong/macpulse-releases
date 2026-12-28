@@ -188,6 +188,15 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
         return cards.filter { $0.archived == nil && $0.percent < 100 && !finished.contains($0.columnID) }.count
     }
 
+    /// The tasks a commit can be for: those in hand, then those still to do, then
+    /// the last few finished, since work is often committed after it is ticked off.
+    public var commitTargets: [WorkCard] {
+        let open = columns.filter { !$0.finishesCards }
+        // A card entering a column goes to its end.
+        let finished = columns.filter(\.finishesCards).flatMap { ordered(cards, in: $0).suffix(10).reversed() }
+        return (open.dropFirst() + open.prefix(1)).flatMap { ordered(cards, in: $0) } + finished
+    }
+
     /// The cards shown in a column, in order: pinned first.
     public func ordered(_ list: [WorkCard], in column: Column) -> [WorkCard] {
         let result = list.filter { $0.columnID == column.id && $0.archived == nil }
@@ -213,6 +222,15 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
         }
         cards.remove(at: index)
         cards.insert(card, at: target.flatMap { t in cards.firstIndex { $0.id == t } } ?? cards.endIndex)
+    }
+
+    /// Work has begun on a card: it leaves "to do" where there is a column for
+    /// work in hand. A card anywhere else stays.
+    public mutating func start(_ id: UUID) {
+        guard let card = cards.first(where: { $0.id == id }), card.archived == nil,
+              columns.first(where: { $0.id == card.columnID })?.name == "Cần làm",
+              let target = columns.first(where: { $0.name == "Đang làm" }) else { return }
+        move(id, to: target.id)
     }
 
     /// Adds or replaces a card.

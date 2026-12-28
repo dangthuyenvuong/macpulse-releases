@@ -1,16 +1,77 @@
 {
   "assignee" : "",
-  "columnID" : "3D644E09-B4B2-4C5E-BDAB-576FA5E98A1A",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820078899.340157,
   "history" : [
     {
       "date" : 820078902.149263,
       "id" : "EFAD5EA5-35F2-439A-AF3E-B24B04FAEB3C",
       "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820082144.46593,
+      "id" : "8FF77C29-E30A-44FD-8834-DB2DD7C47EFC",
+      "text" : "Đổi tên thành “Đổi”"
+    },
+    {
+      "date" : 820082146.331092,
+      "id" : "8C017548-6865-4819-95C6-2677A9A35D44",
+      "text" : "Đổi tên thành “Đổi version”"
+    },
+    {
+      "date" : 820082147.622995,
+      "id" : "F0C43147-ACB9-4C66-B3E9-C703A156DD81",
+      "text" : "Đổi tên thành “Đổi version phần”"
+    },
+    {
+      "date" : 820082150.069449,
+      "id" : "7EF22EB0-ECD2-4117-8E06-FD9003AE6224",
+      "text" : "Đổi tên thành “Đổi version phần mền”"
+    },
+    {
+      "date" : 820082191.539779,
+      "id" : "12F18261-5E8D-4F2B-8B6D-6987D18A5431",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820082218.462528,
+      "id" : "B2E1DD18-1CA7-4AAE-A39E-BD950D92903E",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820082288.918995,
+      "id" : "8297BC51-7ED3-49AD-9491-F6AA28AB714C",
+      "text" : "Đánh dấu hoàn thành"
+    },
+    {
+      "date" : 820082294.997205,
+      "id" : "9010E287-A95A-4A8D-AE72-99B92730D577",
+      "text" : "Chuyển sang “Hoàn thành”"
+    },
+    {
+      "date" : 820083787.60868,
+      "id" : "EBFBD868-7627-4302-9459-3EB23DFC3753",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820083793.985487,
+      "id" : "FA4CDE3D-BDB7-4172-8B7B-D36817AB9E8A",
+      "text" : "Mở lại công việc"
+    },
+    {
+      "date" : 820083798.276452,
+      "id" : "2C4121CC-64D1-4CED-BC3A-ACC32F41288E",
+      "text" : "Đánh dấu hoàn thành"
+    },
+    {
+      "date" : 820083799.617518,
+      "id" : "36C1FFD7-44C9-401F-9E05-936BE69283AB",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "BC0E334C-1345-457C-A427-AD85770D21B2",
-  "notes" : "",
+  "notes" : "Hiện version là 0.1.0, hãy giúp tôi tăng version",
   "priority" : "normal",
-  "title" : "sqdasd"
+  "progress" : 100,
+  "title" : "Đổi version phần mền"
 }
