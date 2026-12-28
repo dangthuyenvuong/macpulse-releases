@@ -1,6 +1,6 @@
 {
   "assignee" : "",
-  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820150733.216555,
   "history" : [
     {
@@ -57,6 +57,11 @@
       "date" : 820152001.105724,
       "id" : "9711F6C8-5088-4BCE-92B8-EC0810DAF60B",
       "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820152212.221898,
+      "id" : "7FF31DD5-15BD-4775-B131-9ECFE8B8B6E3",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "A17B68AD-5F08-4A95-89C6-2CDA36A82800",

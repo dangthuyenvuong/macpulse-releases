@@ -804,6 +804,15 @@ final class ProjectsViewModel {
         persist()
     }
 
+    /// The folder a project's chats are in: the one matched with it, one of its
+    /// own the app has chats for, or its first, where a new chat would start.
+    func chatFolder(_ app: ChatApp, of project: DevProject) async -> String? {
+        if let path = project.chatProject(for: app) { return path }
+        let paths = folders(of: project).map(\.path)
+        let known = await catalog(app).projects()
+        return known.first { paths.contains($0.path) }?.path ?? paths.first
+    }
+
     func activeChat(_ app: ChatApp, of projectID: UUID) -> String? {
         list.activeChat(app: app, of: projectID)
     }

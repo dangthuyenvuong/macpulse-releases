@@ -93,7 +93,14 @@ struct ChatThreadBar: View {
         }
         .task {
             folders = await model.catalog(app).projects()
-            if folder == nil { folder = defaultFolder }
+            if folder == nil {
+                // The open project's, else the one used last.
+                if let project = model.selectedProject {
+                    folder = await model.chatFolder(app, of: project)
+                } else {
+                    folder = folders.first?.path
+                }
+            }
             #if DEBUG
             if ProcessInfo.processInfo.environment["MACPULSE_CHAT_BUBBLE_THREADS"] != nil { isShowing = true }
             #endif
@@ -115,16 +122,6 @@ struct ChatThreadBar: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-    }
-
-    /// The open project's, else the one used last.
-    private var defaultFolder: String? {
-        if let project = model.selectedProject {
-            if let path = project.chatProject(for: app) { return path }
-            let paths = Set(model.folders(of: project).map(\.path))
-            if let match = folders.first(where: { paths.contains($0.path) }) { return match.path }
-        }
-        return folders.first?.path
     }
 
     // MARK: - The list

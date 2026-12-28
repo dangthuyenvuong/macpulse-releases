@@ -3,8 +3,8 @@ import MacPulseCore
 import SwiftUI
 
 /// The floating buttons, one for each app, that bring Claude or ChatGPT up over whatever screen is
-/// open. The app's window is laid in a popup by `ClaudeDock`; no link is sent,
-/// so it shows the chat it was on.
+/// open. The app's window is laid in a popup by `ClaudeDock` and put on the last
+/// chat of the open project.
 struct ChatBubble: View {
     /// Where the chat app is already part of the screen.
     let isHidden: Bool
@@ -18,6 +18,10 @@ struct ChatBubble: View {
     /// Kept while the popup is closed, so a new chat still reads as one.
     @State private var picks: [ChatApp: ChatPick] = [:]
     @State private var folders: [ChatApp: String] = [:]
+    /// The project each app was last brought up for.
+    @State private var followed: [ChatApp: UUID] = [:]
+
+    private var model: ProjectsViewModel { .shared }
 
     private static let size: CGFloat = 40
     private static let inset: CGFloat = 16
@@ -55,6 +59,11 @@ struct ChatBubble: View {
             // The screen's own dock takes over, so nothing is given back.
             if hidden { dismiss(restoring: false) }
         }
+        .onChange(of: model.selectedProject?.id) { _, _ in
+            // A closed popup catches up when it is opened.
+            guard let app = openApp, isSettled else { return }
+            Task { await follow(app) }
+        }
         .task { applyDebugHook() }
     }
 
@@ -81,8 +90,8 @@ struct ChatBubble: View {
                     pick: Binding(get: { picks[app] }, set: { picks[app] = $0 }),
                     folder: Binding(get: { folders[app] }, set: { folders[app] = $0 })
                 )
-                // Each app has its own lists.
-                .id(app)
+                // Each app and project has its own lists.
+                .id("\(app.rawValue) \(followed[app]?.uuidString ?? "")")
                 Spacer(minLength: 0)
                 IconButton(title: "Đóng", icon: "xmark") { dismiss() }
             }
@@ -115,6 +124,8 @@ struct ChatBubble: View {
             isSettled = false
         }
         dock.use(app)
+        // Before the header appears, so it never lists the project before.
+        if model.selectedProject?.id != followed[app] { forget(app) }
         withAnimation(Self.spring) { openApp = app }
         Task {
             if !isSettled {
@@ -126,7 +137,46 @@ struct ChatBubble: View {
             }
             guard openApp == app else { return }
             dock.show()
+            await follow(app)
         }
+    }
+
+    /// Drops what was picked for another project.
+    private func forget(_ app: ChatApp) {
+        folders[app] = nil
+        picks[app] = nil
+        followed[app] = model.selectedProject?.id
+    }
+
+    /// Brings the app to the open project's last chat, the one written in most
+    /// recently, or a new one where there is none. A chat picked in the popup
+    /// since then stays.
+    private func follow(_ app: ChatApp) async {
+        if model.selectedProject?.id != followed[app] { forget(app) }
+        guard let project = model.selectedProject,
+              let folder = await model.chatFolder(app, of: project) else { return }
+        let chats = await model.loadChats(app, of: folder)
+        let focused = await model.catalog(app).focusedSession()
+        // Another project or app may have been picked in the meantime.
+        guard openApp == app, model.selectedProject?.id == project.id else { return }
+
+        let last = chats
+            .filter { !$0.isArchived && !model.isChatDone($0) && FileManager.default.fileExists(atPath: $0.directory) }
+            .max { $0.lastActivity < $1.lastActivity }
+        // Unless another was picked in the app itself after that.
+        if let pick = picks[app], pick.date > last?.lastActivity ?? .distantPast,
+           focused.map({ $0.date <= pick.date }) ?? true { return }
+        folders[app] = folder
+        picks[app] = nil
+        // Already there: a link would only reload it.
+        if let last, focused?.id == last.id { return }
+
+        let url = last.map(\.desktopURL) ?? app.newChatURL(folder: folder)
+        guard let url, NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) != nil,
+              NSWorkspace.shared.open(url) else { return }
+        picks[app] = ChatPick(id: last?.id, date: Date())
+        if let last { model.markChatSeen(last.id, app: app) }
+        ClaudeDock.shared.placeWhenReady()
     }
 
     private func dismiss(restoring: Bool = true) {
