@@ -148,7 +148,7 @@ Nhãn mới dùng tiếng Việt, theo màn hình Dự án.
 | Phiên chat được gắn (người dùng đã bấm gửi) | "Cần làm" → "Đang làm" |
 | AI chờ trả lời | chỉ đánh dấu |
 | Lượt của AI kết thúc | không chuyển. AI tự chuyển sang "Kiểm tra lại" theo quy tắc |
-| Người dùng duyệt | người dùng tự kéo sang "Hoàn thành" |
+| Người dùng duyệt | người dùng tự kéo sang "Hoàn thành" |\n| Commit trong Source Control có chọn task | task → cột "Hoàn thành", các chat đã gắn được đánh dấu xong (chat chạy tiếp thì tự mở lại) |
 
 Một lượt kết thúc không có nghĩa là xong việc, nên app không suy ra từ đó.
 

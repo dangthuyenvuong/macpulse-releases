@@ -11,6 +11,8 @@ struct SourceControlSidebar: View {
     /// How many rows of each changes list have been scrolled to.
     @State private var limits: [String: Int] = [:]
     @State private var targets: [WorkCard] = []
+    /// Listed only while picked.
+    @State private var finished: Set<UUID> = []
     /// The repository whose task list is open.
     @State private var choosingTasks: String?
     private static let pageSize = 100
@@ -22,9 +24,10 @@ struct SourceControlSidebar: View {
             // Boards change from outside: the task window, an AI, git.
             while !Task.isCancelled {
                 if let found = await model.commitTargets(of: project.id) {
-                    targets = found
-                    // A task finished or removed since is not committed for.
-                    let ids = Set(found.map(\.id))
+                    targets = found.open + found.finished
+                    finished = Set(found.finished.map(\.id))
+                    // A task removed since is not committed for.
+                    let ids = Set(targets.map(\.id))
                     for root in git.repositories.map(\.root) {
                         guard let picked = git.tasks[root] else { continue }
                         let kept = picked.filter(ids.contains)
@@ -319,7 +322,7 @@ struct SourceControlSidebar: View {
 
             messageField(repository)
 
-            if !targets.isEmpty { taskPicker(root) }
+            if !listedTargets(root).isEmpty { taskPicker(root) }
 
             HStack(spacing: 4) {
                 Button {
@@ -398,6 +401,11 @@ struct SourceControlSidebar: View {
                 .stroke(editingRoot == root ? Theme.selection : Theme.cardBorder))
     }
 
+    private func listedTargets(_ root: String) -> [WorkCard] {
+        let picked = git.tasks[root] ?? []
+        return targets.filter { !finished.contains($0.id) || picked.contains($0.id) }
+    }
+
     private func taskPicker(_ root: String) -> some View {
         let picked = git.tasks[root] ?? []
         let title = picked.count > 1 ? "\(picked.count) task"
@@ -425,7 +433,7 @@ struct SourceControlSidebar: View {
     private func taskList(_ root: String) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(targets) { card in
+                ForEach(listedTargets(root)) { card in
                     Toggle(taskName(card), isOn: Binding(
                         get: { git.tasks[root]?.contains(card.id) == true },
                         set: { pick(card.id, $0, in: root) }

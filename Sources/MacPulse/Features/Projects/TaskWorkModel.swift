@@ -99,6 +99,20 @@ extension ProjectsViewModel {
         }
     }
 
+    /// The work of these tasks was committed: their cards are finished and their
+    /// chats marked done. A chat that goes on opens again by itself.
+    func finishTasks(_ tasks: [UUID], in project: UUID) {
+        if let saved = try? boardStore(of: project)?.load() {
+            _ = updateBoards(of: project, fallback: saved) { data in
+                for i in data.boards.indices {
+                    for task in tasks { data.boards[i].finish(task) }
+                }
+            }
+        }
+        let links = links(of: project)
+        markChatsDone(tasks.flatMap { links.chats(of: $0) })
+    }
+
     func state(of chat: TaskChat) -> TaskChatState {
         guard let app = chat.chatApp else { return .idle }
         if isWaiting(chat.id, app: app) { return .waiting }
@@ -133,10 +147,12 @@ extension ProjectsViewModel {
     }
 
     /// Nil when the boards cannot be read.
-    func commitTargets(of project: UUID) async -> [WorkCard]? {
+    func commitTargets(of project: UUID) async -> (open: [WorkCard], finished: [WorkCard])? {
         guard let storage = boardStore(of: project) else { return nil }
         return await Task.detached {
-            (try? storage.load()).map { $0.boards.flatMap(\.commitTargets) }
+            (try? storage.load()).map {
+                ($0.boards.flatMap(\.commitTargets), $0.boards.flatMap(\.finishedCards))
+            }
         }.value
     }
 

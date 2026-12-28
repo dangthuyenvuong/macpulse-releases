@@ -279,6 +279,12 @@ final class ProjectsViewModel {
             list.selectedID = list.projects.first?.id
         }
         git.onChange = { [weak self] in self?.refresh() }
+        git.taskFinisher = { [weak self] in
+            let project = self?.selectedProject?.id
+            return { tasks in
+                if let project { self?.finishTasks(tasks, in: project) }
+            }
+        }
         restore(AppStateController.shared.state.projects)
         attachTerminals(closingUnlisted: listIsLoaded)
         watchRunningCommands()
@@ -773,6 +779,15 @@ final class ProjectsViewModel {
         list.setChatDone(done, id: chat.id)
         // Nothing left to read in a finished chat.
         if done { markChatSeen(chat.id, app: chat.app) }
+        persist()
+    }
+
+    func markChatsDone(_ chats: [TaskChat]) {
+        guard !chats.isEmpty else { return }
+        for chat in chats {
+            list.setChatDone(true, id: chat.id)
+            if let app = chat.chatApp { markChatSeen(chat.id, app: app) }
+        }
         persist()
     }
 

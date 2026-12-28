@@ -51,10 +51,33 @@ struct TaskWorkTests {
         let card = WorkCard(columnID: todo), finished = WorkCard(columnID: done)
         board.cards = [card, finished]
         board.start(card.id)
-        #expect(board.commitTargets.map(\.id) == [card.id, finished.id])
+        #expect(board.commitTargets.map(\.id) == [card.id])
+        #expect(board.finishedCards.map(\.id) == [finished.id])
         board.start(finished.id)
         #expect(board.cards.first { $0.id == card.id }?.columnID == doing)
         #expect(board.cards.first { $0.id == finished.id }?.columnID == done)
+    }
+
+    @Test("A committed task goes to the column that finishes cards")
+    func finish() {
+        var board = WorkBoard("B")
+        let todo = board.columns[0].id, done = board.columns[2].id
+        var card = WorkCard(columnID: todo)
+        card.notes = "- [ ] a"
+        var archived = WorkCard(columnID: todo)
+        archived.archived = Date()
+        board.cards = [card, archived]
+        board.finish(card.id)
+        board.finish(archived.id)
+        #expect(board.cards.first { $0.id == card.id }?.columnID == done)
+        #expect(board.cards.first { $0.id == card.id }?.percent == 100)
+        #expect(board.cards.first { $0.id == archived.id }?.columnID == todo)
+
+        board.columns.removeLast()
+        let other = WorkCard(columnID: todo)
+        board.cards.append(other)
+        board.finish(other.id)
+        #expect(board.cards.first { $0.id == other.id }?.columnID == todo)
     }
 
     @Test("A commit made for a task is found again, amended or on another branch")

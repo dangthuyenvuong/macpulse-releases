@@ -1,6 +1,6 @@
 {
   "assignee" : "",
-  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820140848.819326,
   "history" : [
     {
@@ -42,10 +42,21 @@
       "date" : 820141313.235609,
       "id" : "CC6BD835-4A37-435F-AAE8-8AB80C4D1D48",
       "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820142169.290018,
+      "id" : "C2744983-B5DB-4929-A51E-59DC87AFA58E",
+      "text" : "Đánh dấu hoàn thành"
+    },
+    {
+      "date" : 820142178.899585,
+      "id" : "17AD315C-9F43-49E6-A80F-508E176B4FA0",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "FB1AB3D3-2CC8-4A87-AB7A-0AC96C79CBB4",
   "notes" : "Phần công  việc đang có các lỗi sau:\n- Phải click button close thì mới tắt popup của task, hãy update click ở ngoài popup là tự tắt, khi tắt thì task item sẽ chóp tắt một lúc để user biết vừa thao tác với task nào\n- Phân nhập nội dung công việc của task đang có một lỗi với unikey rất khó chiụ, khi nhập text thì các từ đôi lúc tự biến mất, tôi không biết lỗi do unikey hay phần kiểm tra chính tả của text field, kiểm tra lại",
   "priority" : "normal",
+  "progress" : 100,
   "title" : "Update UI/UX cho phần công việc"
 }

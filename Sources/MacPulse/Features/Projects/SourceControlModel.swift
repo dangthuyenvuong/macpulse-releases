@@ -35,6 +35,9 @@ final class SourceControlModel {
 
     /// Re-reads the project after a command changed files.
     @ObservationIgnored var onChange: () -> Void = {}
+    /// Asked as a commit starts, for what to do with its tasks once it is made:
+    /// another project may be on screen by then.
+    @ObservationIgnored var taskFinisher: () -> ([UUID]) -> Void = { { _ in } }
     @ObservationIgnored private var cancellations: [String: GitCancellation] = [:]
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var isStale = false
@@ -156,6 +159,7 @@ final class SourceControlModel {
         _ label: String,
         in root: String,
         then success: @escaping () -> Void = {},
+        finally: @escaping () -> Void = {},
         _ work: @escaping @Sendable (GitRepository, GitCancellation) throws -> Void
     ) {
         guard busy[root] == nil else { return }
@@ -173,6 +177,7 @@ final class SourceControlModel {
             case .success: success()
             case .failure(let error): errors[root] = error.localizedDescription
             }
+            finally()
             onChange()
         }
     }
@@ -229,13 +234,19 @@ final class SourceControlModel {
         let state = repository.state
         let remotes = repository.remotes
         let stageFirst = stagesAll
-        perform("Đang commit…", in: root, then: { [self] in
+        let finish = taskFinisher()
+        let committed = Flag()
+        // A push or pull that fails afterwards does not take the commit back.
+        perform("Đang commit…", in: root, finally: { [self] in
+            guard committed.isSet else { return }
             messages[root] = nil
             tasks[root] = nil
             amends.remove(root)
+            if !picked.isEmpty { finish(picked) }
         }) { repository, cancellation in
             if stageFirst { try repository.stageAll() }
             try repository.commit(message: message, amend: amend, tasks: picked, cancellation: cancellation)
+            committed.isSet = true
             guard after != .nothing else { return }
             if let branch = state.branch, state.upstream == nil {
                 guard let remote = repository.defaultRemote(among: remotes) else { throw GitError("Đã commit, nhưng repository chưa có remote để push.") }
@@ -369,6 +380,11 @@ final class SourceControlModel {
                 written.message = try repository.undoCommits(from: commit.id)
             }
         }
+    }
+
+    /// Set by the background work; read only after it ends.
+    private final class Flag: @unchecked Sendable {
+        var isSet = false
     }
 
     /// Carries a message out of the background work; read only after it ends.
