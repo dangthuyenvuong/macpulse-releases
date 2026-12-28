@@ -8,15 +8,18 @@ struct TaskChatSection: View {
     let project: UUID
     let task: UUID
     let archived: Bool
-    /// Saves the task and hands it over.
-    let assign: (ChatApp) -> Void
+    /// Saves the task and hands it over, in a worktree or not.
+    let assign: (ChatApp, Bool) -> Void
 
     @State private var choices: [ChatSession] = []
     @State private var choosingApp = false
     @State private var choosingChat = false
     @State private var commits: [TaskCommit] = []
+    @State private var worktreeState: TaskWorktreeState?
+    @AppStorage("tasks.useWorktree") private var useWorktree = true
 
     private var chats: [TaskChat] { model.links(of: project).chats(of: task) }
+    private var worktree: TaskWorktree? { model.links(of: project).worktree(of: task) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -30,6 +33,7 @@ struct TaskChatSection: View {
                 button("Gắn chat có sẵn", "link") { choosingChat = true }
                     .popover(isPresented: $choosingChat, arrowEdge: .bottom) { chatPicker }
             }
+            if let worktree { worktreeBox(worktree) }
             if !commits.isEmpty {
                 commitList
             } else if !chats.isEmpty {
@@ -44,9 +48,46 @@ struct TaskChatSection: View {
         .task(id: task) {
             while !Task.isCancelled {
                 commits = await model.commits(ofTask: task, project: project)
+                if let worktree { worktreeState = await model.worktreeState(worktree) }
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+    }
+
+    private func worktreeBox(_ worktree: TaskWorktree) -> some View {
+        let busy = model.busyTasks.contains(task)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Worktree").font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.top, 8)
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.branch").foregroundStyle(Theme.secondaryText)
+                Text(worktree.branch).lineLimit(1).textSelection(.enabled)
+                Spacer(minLength: 8)
+                Text(summary(of: worktree)).foregroundStyle(Theme.secondaryText)
+            }
+            .font(.system(size: 13))
+            .frame(minHeight: 26)
+            HStack(spacing: 14) {
+                button("Mở để test", "play") { model.openWorktree(worktree, from: project) }
+                    .disabled(worktreeState == nil)
+                button("Merge vào \(worktree.base)", "arrow.triangle.merge") {
+                    model.mergeWorktree(worktree, task: task, project: project)
+                }
+                .disabled(busy || worktreeState == nil)
+                button("Dọn worktree", "trash") {
+                    model.removeWorktree(worktree, task: task, project: project)
+                }
+                .disabled(busy)
+                if busy { ProgressView().controlSize(.small) }
+            }
+        }
+    }
+
+    private func summary(of worktree: TaskWorktree) -> String {
+        guard let state = worktreeState else { return "Không thấy thư mục" }
+        if state.uncommitted > 0 { return "\(state.uncommitted) file chưa commit" }
+        return state.ahead > 0 ? "\(state.ahead) commit chưa merge" : "Không có gì chờ merge"
     }
 
     private var commitList: some View {
@@ -107,8 +148,12 @@ struct TaskChatSection: View {
             ForEach(ChatApp.allCases, id: \.self) { app in
                 WorkMenuRow(title: app.title, icon: "bubble.left") {
                     choosingApp = false
-                    assign(app)
+                    assign(app, useWorktree)
                 }
+            }
+            if worktree == nil {
+                Toggle("Làm trong worktree riêng", isOn: $useWorktree)
+                    .toggleStyle(.checkbox).font(.system(size: 12)).padding(.top, 6)
             }
             Text("Nội dung được điền sẵn, bạn tự bấm gửi.")
                 .font(.system(size: 11)).foregroundStyle(Theme.tertiaryText).padding(6)

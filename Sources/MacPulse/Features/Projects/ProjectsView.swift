@@ -262,7 +262,13 @@ struct ProjectsView: View {
 
             VStack(spacing: 0) {
                 Group {
-                    if model.sidebarMode == .boards {
+                    if model.sidebarMode == .boards, TaskWorktree.isTaskWorktree(project.path) {
+                        ProjectsEmptyState(
+                            icon: "arrow.triangle.branch",
+                            title: "Đây là worktree của một công việc",
+                            message: "Bảng công việc nằm ở tab dự án gốc."
+                        )
+                    } else if model.sidebarMode == .boards {
                         if let board = model.workBoards?.selected {
                             WorkBoardView(model: model, board: board)
                         } else if model.workBoards != nil {

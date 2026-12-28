@@ -80,6 +80,8 @@ final class ProjectsViewModel {
     let boardSync = BoardSyncModel()
     /// The chats of each project's tasks, as far as they have been read.
     var taskLinks: [UUID: TaskLinks] = [:]
+    /// Tasks whose worktree is being made or merged.
+    var busyTasks: Set<UUID> = []
     private var loadedBoardsID: UUID?
     /// Whether the boards shown are in the project's .macpulse folder.
     @ObservationIgnored private var boardsAreSaved = false
@@ -88,7 +90,10 @@ final class ProjectsViewModel {
 
     /// Boards live in the project folder, or in the first folder of a workspace.
     private nonisolated static func boardStore(_ project: DevProject, projectsFile: URL) throws -> WorkBoardStore {
-        guard let folder = try project.loadFolders().first else { throw CocoaError(.fileNoSuchFile) }
+        guard let folder = try project.loadFolders().first,
+              // A task's worktree holds a copy of the boards that nobody may edit.
+              !TaskWorktree.isTaskWorktree(folder.path)
+        else { throw CocoaError(.fileNoSuchFile) }
         return WorkBoardStore(
             projectsFile: projectsFile, project: project.id,
             root: URL(fileURLWithPath: folder.path, isDirectory: true)
@@ -107,7 +112,8 @@ final class ProjectsViewModel {
     }
 
     func loadBoards(_ id: UUID?) async {
-        guard let id, let project = list.projects.first(where: { $0.id == id }) else { return }
+        guard let id, let project = list.projects.first(where: { $0.id == id }),
+              !TaskWorktree.isTaskWorktree(project.path) else { return }
         if loadedBoardsID != id {
             loadedBoardsID = nil
             workBoards = nil

@@ -1,0 +1,41 @@
+{
+  "assignee" : "",
+  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "created" : 820148004.403743,
+  "history" : [
+    {
+      "date" : 820148010.253296,
+      "id" : "6686F197-A78A-4F78-A5A1-E68A5D807EB4",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820148105.166628,
+      "id" : "46A36627-DFD2-4CD0-A294-3FC8C4D3AE43",
+      "text" : "Đổi tên thành “Test”"
+    },
+    {
+      "date" : 820148109.226429,
+      "id" : "BFCBA97E-AD4A-4FE2-8A66-832C34A6C9C1",
+      "text" : "Đổi tên thành “Test worktree hoạt”"
+    },
+    {
+      "date" : 820148111.456283,
+      "id" : "C64E349B-1943-4E8A-ADC4-85939D5685D0",
+      "text" : "Đổi tên thành “Test worktree hoạt động”"
+    },
+    {
+      "date" : 820148137.835247,
+      "id" : "AF626CC4-FA92-439B-B88F-E813E62D6622",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820148255.22107,
+      "id" : "A3AEE5CB-8672-4CB6-892B-92D009BA138A",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    }
+  ],
+  "id" : "010266C5-DDD8-4795-852A-B328B9BA891B",
+  "notes" : "- Tăng version lên version mới hơn, mục đích test worktree hoạt động không",
+  "priority" : "normal",
+  "title" : "Test worktree hoạt động"
+}

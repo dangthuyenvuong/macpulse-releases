@@ -80,7 +80,7 @@ public struct GitRepository: Sendable {
         return GitCommit(id: parts[0], subject: parts[1], author: parts[2], relativeDate: parts[3])
     }
 
-    private func operation() -> GitOperation? {
+    func operation() -> GitOperation? {
         guard let directory = lines(["rev-parse", "--absolute-git-dir"]).first else { return nil }
         func exists(_ name: String) -> Bool {
             FileManager.default.fileExists(atPath: directory + "/" + name)
@@ -277,12 +277,12 @@ public struct GitRepository: Sendable {
     // MARK: - Running
 
     /// A name starting with a dash would be read as an option.
-    private func checkName(_ name: String) throws {
+    func checkName(_ name: String) throws {
         guard !name.isEmpty, !name.hasPrefix("-") else { throw GitError("Tên không hợp lệ: \(name)") }
     }
 
     /// `paths` go through standard input, so any number of them fits.
-    private func git(
+    func git(
         _ arguments: [String],
         paths: [String]? = nil,
         input: Data? = nil,
@@ -300,7 +300,7 @@ public struct GitRepository: Sendable {
         guard output.status == 0 else { throw failure(output) }
     }
 
-    private func lines(_ arguments: [String]) -> [String] {
+    func lines(_ arguments: [String]) -> [String] {
         guard let output = try? GitProcess.run(["--no-optional-locks"] + arguments, in: root),
               output.status == 0
         else { return [] }
@@ -315,7 +315,7 @@ public struct GitRepository: Sendable {
         return output.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func failure(_ output: GitOutput) -> GitError {
+    func failure(_ output: GitOutput) -> GitError {
         // Some failures, such as merge conflicts, are explained on standard output.
         let message = [output.errorText, output.text]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

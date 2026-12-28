@@ -1,6 +1,6 @@
 # Thiết kế: gắn Task với chat AI, nhánh và commit
 
-Trạng thái: đợt 1 và 2 (mục 11) đã có code; đợt 3 (worktree) chưa làm, nên ô Task chưa tự chọn theo nhánh. Chưa làm trong đợt 1: nhãn task ở danh sách chat, nhớ app AI chọn gần nhất.
+Trạng thái: đợt 1 đến 3 (mục 11) đã có code. Đợt 3 khác bản thiết kế ở chỗ: nhánh và đường dẫn worktree chỉ lưu trên máy (`task-links`, không có trường `work`), có nút merge (mục 5a), chưa có "Xem thay đổi" (xem ở tab của worktree) và ô Task chưa tự chọn theo nhánh. Chưa làm trong đợt 1: nhãn task ở danh sách chat, nhớ app AI chọn gần nhất.
 
 ## 1. Mục tiêu
 
@@ -74,6 +74,16 @@ Khi commit, thêm dòng: MacPulse-Task: <id>
 - Không tự xóa worktree. Nút **Dọn worktree** chỉ bật khi không còn thay đổi chưa commit và
   nhánh đã merge, và vẫn hỏi lại.
 - Worktree mới không có file bị ignore (`.env`, `node_modules`). Hộp thoại phải nói rõ.
+
+## 5a. Kiểm tra và merge
+
+AI chỉ commit trong worktree, không push, không merge. Người dùng bấm **Mở để test**
+(worktree mở thành một tab dự án), test xong thì bấm **Merge**:
+
+1. Dừng nếu worktree còn file chưa commit.
+2. Fetch, đưa nhánh gốc lên bằng remote.
+3. Hỏi trước bằng `git merge-tree`. Có xung đột thì dừng, báo danh sách file, không đổi gì.
+4. `merge --no-ff`, push nhánh gốc, chuyển task sang cột hoàn thành.
 
 ## 6. Commit
 

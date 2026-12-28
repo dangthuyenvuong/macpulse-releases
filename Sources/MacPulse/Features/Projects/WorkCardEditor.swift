@@ -60,9 +60,11 @@ struct WorkCardEditor: View {
                         if stored != nil {
                             TaskChatSection(
                                 model: model, project: projectID, task: card.id, archived: card.archived != nil
-                            ) { app in
+                            ) { app, inWorktree in
                                 save()
-                                if !saveFailed { model.assign(card, board: board.id, project: projectID, to: app) }
+                                if !saveFailed {
+                                    model.assign(card, board: board.id, project: projectID, to: app, inWorktree: inWorktree)
+                                }
                             }
                             .padding(.top, 16)
                         }

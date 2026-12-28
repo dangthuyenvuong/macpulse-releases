@@ -7,15 +7,23 @@ public enum TaskPrompt {
     /// The files are named by their full paths: an AI may work in a worktree,
     /// whose `.macpulse` is another copy. The mark comes early, where an app that
     /// keeps only the start of a message still has it.
-    public static func text(for card: WorkCard, taskFile: String, rules: String) -> String {
+    public static func text(
+        for card: WorkCard, taskFile: String, rules: String, worktree: TaskWorktree? = nil
+    ) -> String {
         // A title can come from a server or someone else's repository.
         let title = card.title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return """
+        let text = """
         Làm task "\(title.prefix(80))".
         \(mark)\(card.id.uuidString)]
         Đọc file: \(taskFile)
         Quy tắc: \(rules)
         Khi commit, thêm dòng: \(trailer(card.id))
+        """
+        guard let worktree else { return text }
+        return text + "\n" + """
+        Làm trong worktree: \(worktree.path) (nhánh \(worktree.branch)). Chỉ sửa code ở đó.
+        Xong thì commit vào nhánh này. Không push, không merge vào \(worktree.base): \
+        người dùng kiểm tra rồi tự merge.
         """
     }
 
@@ -101,7 +109,20 @@ public struct TaskLinks: Codable, Equatable, Sendable {
     /// Tasks handed to a chat from here: only their marks are believed.
     private var expected: Set<String> = []
 
+    /// The worktree of each task that has its own. Optional: older files have none.
+    private var worktrees: [String: TaskWorktree]?
+
     public init() {}
+
+    public func worktree(of task: UUID) -> TaskWorktree? {
+        worktrees?[task.uuidString]
+    }
+
+    public mutating func setWorktree(_ worktree: TaskWorktree?, of task: UUID) {
+        var all = worktrees ?? [:]
+        all[task.uuidString] = worktree
+        worktrees = all.isEmpty ? nil : all
+    }
 
     public mutating func expect(_ task: UUID) {
         expected.insert(task.uuidString)

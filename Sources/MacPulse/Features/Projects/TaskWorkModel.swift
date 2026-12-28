@@ -49,8 +49,9 @@ extension ProjectsViewModel {
         }
     }
 
-    /// Opens a new chat with the task filled in. It is linked once the user sends it.
-    func assign(_ card: WorkCard, board: UUID, project id: UUID, to app: ChatApp) {
+    /// Opens a new chat with the task filled in. It is linked once the user sends
+    /// it. A task that has a worktree keeps working there.
+    func assign(_ card: WorkCard, board: UUID, project id: UUID, to app: ChatApp, inWorktree: Bool) {
         guard let project = list.known.first(where: { $0.id == id }),
               let storage = boardStore(of: id),
               let folder = taskChatFolder(app, of: project) else { return }
@@ -58,15 +59,45 @@ extension ProjectsViewModel {
             errorMessage = "Chưa cài app \(app.appName)."
             return
         }
+        if project.chatProject(for: app) == nil { setChatProject(folder, app: app, for: id) }
+        let existing = links(of: id).worktree(of: card.id)
+            .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        guard existing == nil, inWorktree else {
+            openChat(card, board: board, project: id, app: app, folder: folder, storage: storage, worktree: existing)
+            return
+        }
+        guard busyTasks.insert(card.id).inserted else { return }
+        let title = card.title, task = card.id
+        Task {
+            defer { busyTasks.remove(task) }
+            do {
+                let worktree = try await Task.detached {
+                    guard let repository = GitRepository.find(from: folder) else {
+                        throw GitError("\(folder) không phải repository git.")
+                    }
+                    return try repository.addTaskWorktree(title: title, task: task)
+                }.value
+                changeLinks(of: id) { $0.setWorktree(worktree, of: task) }
+                openChat(card, board: board, project: id, app: app, folder: folder, storage: storage, worktree: worktree)
+            } catch {
+                report("Không tạo được worktree", error.localizedDescription)
+            }
+        }
+    }
+
+    private func openChat(
+        _ card: WorkCard, board: UUID, project id: UUID, app: ChatApp, folder: String,
+        storage: WorkBoardStore, worktree: TaskWorktree?
+    ) {
         // `.macpulse/boards`, so the rules are beside it.
         let prompt = TaskPrompt.text(
             for: card,
             taskFile: storage.boardFolder(board).appendingPathComponent("tasks/\(card.id.uuidString).json").path,
-            rules: storage.folder.deletingLastPathComponent().appendingPathComponent("AGENTS.md").path
+            rules: storage.folder.deletingLastPathComponent().appendingPathComponent("AGENTS.md").path,
+            worktree: worktree
         )
-        guard let url = app.newChatURL(folder: folder, prompt: prompt) else { return }
+        guard let url = app.newChatURL(folder: worktree?.path ?? folder, prompt: prompt) else { return }
         changeLinks(of: id) { $0.expect(card.id) }
-        if project.chatProject(for: app) == nil { setChatProject(folder, app: app, for: id) }
         if NSWorkspace.shared.open(url), docksChat { ClaudeDock.shared.placeWhenReady() }
     }
 
@@ -170,6 +201,99 @@ extension ProjectsViewModel {
                 return GitRepository(root: root).commits(task: task).map { TaskCommit(repository: name, commit: $0) }
             }
         }.value
+    }
+
+    // MARK: - Worktrees
+
+    func worktreeState(_ worktree: TaskWorktree) async -> TaskWorktreeState? {
+        await Task.detached { GitRepository(root: worktree.path).state(of: worktree) }.value
+    }
+
+    /// Shows the worktree as a project tab, with its own files, git and terminals.
+    func openWorktree(_ worktree: TaskWorktree, from project: UUID) {
+        WorkCardWindow.close(ifFor: project)
+        add(URL(fileURLWithPath: worktree.path, isDirectory: true))
+        NSApp.windows.first { $0.canBecomeMain && $0.isVisible }?.makeKeyAndOrderFront(nil)
+    }
+
+    /// The main checkout of the repository a worktree belongs to.
+    private nonisolated static func repository(of worktree: TaskWorktree) throws -> GitRepository {
+        let marker = "/.claude/worktrees/"
+        guard let range = worktree.path.range(of: marker, options: .backwards) else {
+            throw GitError("Đường dẫn worktree không hợp lệ: \(worktree.path)")
+        }
+        return GitRepository(root: String(worktree.path[..<range.lowerBound]))
+    }
+
+    /// Merges a task's branch into the base and pushes, after asking.
+    func mergeWorktree(_ worktree: TaskWorktree, task: UUID, project id: UUID) {
+        guard confirmTask(
+            "Merge “\(worktree.branch)” vào “\(worktree.base)”?",
+            "MacPulse kéo \(worktree.base) mới nhất về, merge rồi push lên remote, kể cả các commit trên \(worktree.base) chưa push. Có xung đột thì dừng và không đổi gì.",
+            action: "Merge và push"
+        ), busyTasks.insert(task).inserted else { return }
+        Task {
+            defer { busyTasks.remove(task) }
+            do {
+                let result = try await Task.detached {
+                    try Self.repository(of: worktree).merge(worktree)
+                }.value
+                switch result {
+                case .merged(_, let pushError):
+                    finishTasks([task], in: id)
+                    if let pushError {
+                        report("Đã merge trên máy nhưng chưa push được", pushError)
+                    }
+                case .conflicts(let branch, let files):
+                    let list = files.prefix(15).joined(separator: "\n")
+                        + (files.count > 15 ? "\n… và \(files.count - 15) file nữa" : "")
+                    let fix = branch == worktree.branch
+                        ? "Mở chat của task và nhờ AI merge \(worktree.base) vào \(worktree.branch), sửa xung đột, commit. Kiểm tra lại rồi bấm Merge."
+                        : "\(worktree.base) trên máy và trên remote xung đột nhau. Sửa ở thư mục gốc trước."
+                    report("Xung đột khi merge \(branch), đã dừng lại", list + "\n\n" + fix)
+                }
+            } catch {
+                report("Chưa merge được", error.localizedDescription)
+            }
+        }
+    }
+
+    func removeWorktree(_ worktree: TaskWorktree, task: UUID, project id: UUID) {
+        guard confirmTask(
+            "Dọn worktree của công việc này?",
+            "Xóa thư mục \(worktree.path) cùng các file git bỏ qua trong đó (như bản build, .env), và nhánh \(worktree.branch). Terminal đang mở ở worktree sẽ bị đóng.",
+            action: "Dọn worktree"
+        ), busyTasks.insert(task).inserted else { return }
+        Task {
+            defer { busyTasks.remove(task) }
+            do {
+                try await Task.detached { try Self.repository(of: worktree).remove(worktree) }.value
+                if let tab = list.known.first(where: { $0.path == worktree.path }) {
+                    if isOpen(tab.id) { remove(tab.id) }
+                    forget(tab.id)
+                }
+                changeLinks(of: id) { $0.setWorktree(nil, of: task) }
+            } catch {
+                report("Chưa dọn được worktree", error.localizedDescription)
+            }
+        }
+    }
+
+    private func confirmTask(_ title: String, _ message: String, action: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: "Hủy")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// An alert, because the task's window may be in front of the main one.
+    private func report(_ title: String, _ message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.runModal()
     }
 
     /// `known` is the chat's listing, when it has one yet.
