@@ -340,7 +340,7 @@ struct WorkBoardView: View {
     // Not a button: a button takes the drag for itself.
     private func cardView(_ card: WorkCard, column: WorkBoard.Column) -> some View {
         WorkCardTile(
-            card: card, chat: model.selectedProject.flatMap { model.chatState(ofTask: card.id, in: $0.id) },
+            card: card, chats: model.selectedProject.map { model.chatSigns(ofTask: card.id, in: $0.id) } ?? [],
             lit: model.flashingCard == card.id && model.flashLit,
             isOpen: model.openedCard == card.id
         )
@@ -387,7 +387,7 @@ struct WorkBoardView: View {
 
 struct WorkCardTile: View {
     let card: WorkCard
-    var chat: TaskChatState? = nil
+    var chats: [TaskChatSign] = []
     var lit = false
     /// Its window is open.
     var isOpen = false
@@ -421,7 +421,7 @@ struct WorkCardTile: View {
                     Label("\(card.todos.done)/\(card.todos.total)", systemImage: "checklist")
                 }
                 Spacer(minLength: 0)
-                if let chat { TaskChatMark(state: chat) }
+                ForEach(chats) { TaskChatMark(app: $0.app, state: $0.state) }
             }
             .font(.system(size: 11))
             .foregroundStyle(Theme.secondaryText)

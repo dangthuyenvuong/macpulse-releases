@@ -143,6 +143,8 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
 
         /// Whether a card entering the column is done.
         public var finishesCards: Bool { autoCompleteOnMove == true || name == "Hoàn thành" }
+        /// Its cards wait for the user to check the work, and may be committed from there.
+        public var awaitsReview: Bool { name == "Kiểm tra lại" }
 
         public init(_ name: String) {
             self.init(id: UUID(), name: name)

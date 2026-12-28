@@ -2,14 +2,13 @@ import AppKit
 import MacPulseCore
 import SwiftUI
 
-/// The floating button that brings Claude or ChatGPT up over whatever screen is
+/// The floating buttons, one for each app, that bring Claude or ChatGPT up over whatever screen is
 /// open. The app's window is laid in a popup by `ClaudeDock`; no link is sent,
 /// so it shows the chat it was on.
 struct ChatBubble: View {
     /// Where the chat app is already part of the screen.
     let isHidden: Bool
 
-    @State private var isMenuShown = false
     /// The app the popup is for; nil while it is closed.
     @State private var openApp: ChatApp?
     /// Set once the popup has stopped growing, so the window is laid on its final frame.
@@ -20,10 +19,10 @@ struct ChatBubble: View {
     @State private var picks: [ChatApp: ChatPick] = [:]
     @State private var folders: [ChatApp: String] = [:]
 
-    private static let size: CGFloat = 44
+    private static let size: CGFloat = 40
     private static let inset: CGFloat = 16
     private static let spring = Animation.spring(response: 0.32, dampingFraction: 0.74)
-    /// Grows out of the bubble and shrinks back into it.
+    /// Grows out of the buttons and shrinks back into them.
     private static let bubbling = AnyTransition.scale(scale: 0.05, anchor: .bottomTrailing).combined(with: .opacity)
 
     var body: some View {
@@ -40,13 +39,13 @@ struct ChatBubble: View {
                                 height: min(780, proxy.size.height - 112)
                             )
                             .padding(.trailing, Self.inset)
-                            // Above the bubble: the window shows through the
+                            // Above the buttons: the window shows through the
                             // popup, and would cut anything drawn over it.
                             .padding(.bottom, Self.size + Self.inset + 10)
                             .transition(Self.bubbling)
                     }
                     bubbles
-                        // A click here is for the bubble or a choice.
+                        // A click here is for one of the buttons.
                         .background(ChatArea())
                         .padding(Self.inset)
                 }
@@ -59,37 +58,14 @@ struct ChatBubble: View {
         .task { applyDebugHook() }
     }
 
-    /// The bubble, and beside it the apps to pick from while the pointer is there.
+    /// One button for each app. A click on the open one closes the popup.
     private var bubbles: some View {
         HStack(spacing: 8) {
-            if isMenuShown {
-                ForEach(ChatApp.allCases, id: \.self) { app in
-                    ChatBubbleChoice(app: app, isOpen: openApp == app) { open(app) }
-                        .transition(Self.bubbling)
+            ForEach(ChatApp.allCases, id: \.self) { app in
+                ChatBubbleButton(app: app, size: Self.size, isOpen: openApp == app, hasTooltip: openApp == nil) {
+                    if openApp == app { dismiss() } else { open(app) }
                 }
             }
-            Button {
-                if openApp == nil {
-                    withAnimation(Self.spring) { isMenuShown = true }
-                } else {
-                    dismiss()
-                }
-            } label: {
-                Image(systemName: openApp == nil ? "bubble.left.and.bubble.right.fill" : "xmark")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: Self.size, height: Self.size)
-                    .background(Theme.selection, in: Circle())
-                    .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(openApp == nil ? "Chat AI" : "Đóng chat AI")
-        }
-        // The gaps count too, or the menu would close on the way to a choice.
-        .contentShape(Rectangle())
-        .onHover { isInside in
-            withAnimation(Self.spring) { isMenuShown = isInside }
         }
     }
 
@@ -139,10 +115,7 @@ struct ChatBubble: View {
             isSettled = false
         }
         dock.use(app)
-        withAnimation(Self.spring) {
-            openApp = app
-            isMenuShown = false
-        }
+        withAnimation(Self.spring) { openApp = app }
         Task {
             if !isSettled {
                 try? await Task.sleep(for: .milliseconds(400))
@@ -167,35 +140,18 @@ struct ChatBubble: View {
     private func applyDebugHook() {
         #if DEBUG
         guard let value = ProcessInfo.processInfo.environment["MACPULSE_CHAT_BUBBLE"] else { return }
-        if let app = ChatApp(rawValue: value) {
-            open(app)
-        } else if value == "menu" {
-            isMenuShown = true
-        }
+        if let app = ChatApp(rawValue: value) { open(app) }
         #endif
     }
 }
 
-/// The installed app's own icon.
-private struct ChatAppIcon: View {
+private struct ChatBubbleButton: View {
     let app: ChatApp
-
-    var body: some View {
-        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID)
-        if let image = AppIconCache.shared.icon(for: url?.path) {
-            Image(nsImage: image)
-                .resizable()
-                .frame(width: 18, height: 18)
-        } else {
-            Image(systemName: "app.dashed")
-                .frame(width: 18, height: 18)
-        }
-    }
-}
-
-private struct ChatBubbleChoice: View {
-    let app: ChatApp
+    let size: CGFloat
     let isOpen: Bool
+    /// Off while the popup is open: it is a hole in the window, which would cut
+    /// a tooltip drawn over it.
+    let hasTooltip: Bool
     let action: () -> Void
     @State private var isHovered = false
 
@@ -203,25 +159,37 @@ private struct ChatBubbleChoice: View {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) != nil
     }
 
+    private var title: String {
+        if isOpen { return "Đóng \(app.title)" }
+        return isInstalled ? app.title : "\(app.title) (chưa cài)"
+    }
+
     var body: some View {
+        if hasTooltip {
+            button.tooltip(title)
+        } else {
+            button
+        }
+    }
+
+    private var button: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                ChatAppIcon(app: app)
-                Text(isInstalled ? app.title : "\(app.title) (chưa cài)")
-                    .font(.system(size: 12, weight: .semibold))
-                    .fixedSize()
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(Theme.sidebarBackground, in: Capsule())
-            .background(Color.white.opacity(isHovered || isOpen ? 0.12 : 0), in: Capsule())
-            .overlay(Capsule().strokeBorder(isOpen ? Theme.selection : Color.white.opacity(0.16)))
-            .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
-            .contentShape(Capsule())
+            ChatAppIcon(app: app, size: 30)
+                .frame(width: size, height: size)
+                .background(Theme.sidebarBackground, in: Circle())
+                .background(Color.white.opacity(isHovered ? 0.16 : 0), in: Circle())
+                .overlay(Circle().strokeBorder(
+                    isOpen ? Theme.selection : Color.white.opacity(0.16), lineWidth: isOpen ? 2 : 1
+                ))
+                .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(!isInstalled)
+        .opacity(isInstalled ? 1 : 0.45)
         .onHover { isHovered = $0 }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
     }
 }
 

@@ -8,13 +8,16 @@ struct TaskChatSection: View {
     let project: UUID
     let task: UUID
     let archived: Bool
+    /// Set while the task waits for review. Offered only while it has no commit.
+    let commit: (() -> Void)?
     /// Saves the task and hands it over, in a worktree or not.
     let assign: (ChatApp, Bool) -> Void
 
     @State private var choices: [ChatSession] = []
     @State private var choosingApp = false
     @State private var choosingChat = false
-    @State private var commits: [TaskCommit] = []
+    /// Nil until first read, so that nothing is offered before it is known.
+    @State private var commits: [TaskCommit]?
     @State private var worktreeState: TaskWorktreeState?
     @AppStorage("tasks.useWorktree") private var useWorktree = true
 
@@ -34,14 +37,7 @@ struct TaskChatSection: View {
                     .popover(isPresented: $choosingChat, arrowEdge: .bottom) { chatPicker }
             }
             if let worktree { worktreeBox(worktree) }
-            if !commits.isEmpty {
-                commitList
-            } else if !chats.isEmpty {
-                Text("Chưa có commit. Khi commit ở Source Control, chọn công việc này ở ô Task.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.tertiaryText)
-                    .padding(.top, 6)
-            }
+            commitSection
         }
         // Again when a chat is linked, so that it has its title.
         .task(id: chats) { choices = await model.taskChatChoices(of: project) }
@@ -51,6 +47,38 @@ struct TaskChatSection: View {
                 commits = await model.commits(ofTask: task, project: project)
                 if let worktree { worktreeState = await model.worktreeState(worktree) }
                 try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    /// The task's commits, or the way to make the first one.
+    @ViewBuilder
+    private var commitSection: some View {
+        if let commits, !commits.isEmpty || commit != nil || !chats.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Commit").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.secondaryText)
+                    .padding(.top, 8)
+                if !commits.isEmpty {
+                    commitList(commits)
+                } else if let commit {
+                    HStack(spacing: 8) {
+                        TaskActionButton(
+                            title: "Commit và push main", icon: "arrow.up", tint: Theme.selection, prominent: true,
+                            action: commit
+                        )
+                        .disabled(model.busyTasks.contains(task))
+                        if model.busyTasks.contains(task) { ProgressView().controlSize(.small) }
+                        Text("Chưa có commit.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.tertiaryText)
+                    }
+                    .frame(minHeight: 28)
+                } else {
+                    Text("Chưa có commit. Nút commit hiện ở đây khi công việc ở cột “Kiểm tra lại”.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.tertiaryText)
+                }
             }
         }
     }
@@ -144,11 +172,8 @@ struct TaskChatSection: View {
         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(0.35)) }
     }
 
-    private var commitList: some View {
+    private func commitList(_ commits: [TaskCommit]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Commit").font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.secondaryText)
-                .padding(.top, 8)
             ForEach(commits) { item in
                 HStack(spacing: 8) {
                     Text(item.commit.id.prefix(7)).font(.system(size: 11.5, design: .monospaced))
@@ -172,7 +197,7 @@ struct TaskChatSection: View {
         let known = choices.first { $0.id == chat.id }
         let state = model.state(of: chat)
         return HStack(spacing: 8) {
-            TaskChatMark(state: state)
+            TaskChatMark(app: chat.chatApp, state: state)
             Text("\(chat.chatApp?.title ?? chat.app) · \(known?.title ?? "Chat")")
                 .lineLimit(1)
             Spacer(minLength: 8)
@@ -268,23 +293,31 @@ private struct TaskActionButton: View {
     }
 }
 
-/// The same signs the chat list uses, small enough for a card.
+/// The app a task was handed to, with the same signs the chat list uses beside it.
 struct TaskChatMark: View {
+    /// Nil for an app this version does not know.
+    let app: ChatApp?
     let state: TaskChatState
 
     var body: some View {
-        Group {
+        HStack(spacing: 3) {
+            if let app {
+                ChatAppIcon(app: app, size: 16)
+            } else {
+                Image(systemName: "sparkle")
+            }
             switch state {
             case .waiting: WaitingBadge(count: 1)
             case .working:
                 Image(systemName: "sparkle").foregroundStyle(Theme.chatBusy)
                     .symbolEffect(.pulse)
             case .unread: Circle().fill(Theme.chatBusy).frame(width: 7, height: 7)
-            case .idle: Image(systemName: "sparkle").foregroundStyle(Theme.secondaryText)
+            case .idle: EmptyView()
             }
         }
         .font(.system(size: 11))
-        .frame(minWidth: 14)
-        .accessibilityLabel("AI: \(state.title)")
+        .frame(minWidth: 16)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(app?.title ?? "AI"): \(state.title)")
     }
 }

@@ -123,15 +123,44 @@ extension GitRepository {
             throw GitError("Nhánh \(worktree.branch) chưa có commit mới để merge.")
         }
         guard let remote else { return .merged(pushed: false, pushError: nil) }
+        let result = try target.send(base, to: remote, cancellation: cancellation)
+        // The task is merged here by now, so this is only a push that failed.
+        if case .conflicts(_, let files) = result {
+            return .merged(pushed: false, pushError: "Xung đột với commit mới trên remote: " + files.joined(separator: ", "))
+        }
+        return result
+    }
+
+    /// The branch work ends up in, when it is the one checked out here. Nil for
+    /// another branch: nothing is merged across branches on the user's behalf.
+    public func checkedOutBase() throws -> (base: String, isCurrent: Bool) {
+        let base = try baseBranch(remote: defaultRemote(among: lines(["remote"])))
+        return (base, lines(["branch", "--show-current"]).first == base)
+    }
+
+    /// Sends the commits of the checked out base branch: takes in the remote's
+    /// first and pushes. It stops before touching anything that would conflict.
+    public func pushBase(_ base: String, cancellation: GitCancellation? = nil) throws -> TaskMergeResult {
+        try checkName(base)
+        guard let remote = defaultRemote(among: lines(["remote"])) else {
+            return .merged(pushed: false, pushError: nil)
+        }
+        if let files = try pull(base, from: remote, cancellation: cancellation) {
+            return .conflicts(branch: "\(remote)/\(base)", files: files)
+        }
+        return try send(base, to: remote, cancellation: cancellation)
+    }
+
+    private func send(_ base: String, to remote: String, cancellation: GitCancellation?) throws -> TaskMergeResult {
         do {
-            try target.git(["push", remote, base], cancellation: cancellation)
+            try git(["push", remote, base], cancellation: cancellation)
         } catch {
             // Someone pushed in between: take that in and try once more.
             do {
-                if let files = try target.pull(base, from: remote, cancellation: cancellation) {
-                    return .merged(pushed: false, pushError: "Xung đột với commit mới trên remote: " + files.joined(separator: ", "))
+                if let files = try pull(base, from: remote, cancellation: cancellation) {
+                    return .conflicts(branch: "\(remote)/\(base)", files: files)
                 }
-                try target.git(["push", remote, base], cancellation: cancellation)
+                try git(["push", remote, base], cancellation: cancellation)
             } catch {
                 return .merged(pushed: false, pushError: error.localizedDescription)
             }

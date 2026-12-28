@@ -1,0 +1,67 @@
+{
+  "assignee" : "",
+  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "created" : 820150733.216555,
+  "history" : [
+    {
+      "date" : 820150737.094705,
+      "id" : "9BB56073-BA0A-4628-BA9B-79A090229040",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820150737.848456,
+      "id" : "8E1A5F51-7A4A-4C11-8652-5FCC782825CA",
+      "text" : "Đổi tên thành “Tối ưu bong”"
+    },
+    {
+      "date" : 820150739.307729,
+      "id" : "3C1F3C40-5094-4674-8EF3-D2FC305BF79B",
+      "text" : "Đổi tên thành “Tối ưu bong bóng”"
+    },
+    {
+      "date" : 820150742.941611,
+      "id" : "03951677-D292-4269-A29E-B5EF44F3D3EE",
+      "text" : "Đổi tên thành “Tối ưu bong bóng chat”"
+    },
+    {
+      "date" : 820150838.2686,
+      "id" : "0107E657-228B-4956-8FEC-0AFBED11FA36",
+      "text" : "Đổi tên thành “Tối ưu bong bóng chat và”"
+    },
+    {
+      "date" : 820150840.384016,
+      "id" : "8295D4BD-8107-4437-8C2A-A4CB5F843D62",
+      "text" : "Đổi tên thành “Tối ưu bong bóng chat và AI”"
+    },
+    {
+      "date" : 820150845.272298,
+      "id" : "CA78F225-136B-4EDC-9AD8-60201FC7E997",
+      "text" : "Đổi tên thành “Tối ưu bong bóng chat và AI agent”"
+    },
+    {
+      "date" : 820150948.291416,
+      "id" : "87015502-1C8C-4F02-B726-6753926AA6BB",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820151065.419033,
+      "id" : "8671DCE2-5CAA-4F78-9778-0EA101E492D6",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820151951.124962,
+      "id" : "7125537C-8080-4C4C-8540-ABB4C2AD40B2",
+      "text" : "Chuyển sang “Hoàn thành”"
+    },
+    {
+      "date" : 820152001.105724,
+      "id" : "9711F6C8-5088-4BCE-92B8-EC0810DAF60B",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    }
+  ],
+  "id" : "A17B68AD-5F08-4A95-89C6-2CDA36A82800",
+  "notes" : "- Hiện tại phần bong bóng chat phải hover vào để thấy 2 nên tảng, như vậy rất mất thời gian, hãy tối ưu lại cho phép hiển thị 2 platform tái đó thay thế cho bong bóng chat\n- Update phần công việc: các task khi dùng AI thì có ký hiệu AI ở gốc phải bên dưới nhưng không biết đã giao cho agent nào (platform nào, claude hay chatgpt) vì vậy hãy thay icon đó bằng logo của platform giúp dễ nhận biết \n- Thêm button commit ngay trong quản lý ",
+  "priority" : "normal",
+  "progress" : 100,
+  "title" : "Tối ưu bong bóng chat và AI agent"
+}

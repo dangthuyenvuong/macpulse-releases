@@ -59,7 +59,11 @@ struct WorkCardEditor: View {
                         // A task that is not stored yet has no file to hand over.
                         if stored != nil {
                             TaskChatSection(
-                                model: model, project: projectID, task: card.id, archived: card.archived != nil
+                                model: model, project: projectID, task: card.id, archived: card.archived != nil,
+                                commit: column?.awaitsReview == true && card.archived == nil ? {
+                                    save()
+                                    if !saveFailed { model.commitTask(card, project: projectID) }
+                                } : nil
                             ) { app, inWorktree in
                                 save()
                                 if !saveFailed {

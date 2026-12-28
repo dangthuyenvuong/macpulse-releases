@@ -16,6 +16,14 @@ enum TaskChatState {
     }
 }
 
+/// Where the chats of one app stand on a task.
+struct TaskChatSign: Identifiable {
+    let app: ChatApp
+    let state: TaskChatState
+
+    var id: ChatApp { app }
+}
+
 /// A commit that names a task.
 struct TaskCommit: Identifiable, Equatable, Sendable {
     /// Named only when the project has several.
@@ -144,6 +152,169 @@ extension ProjectsViewModel {
         markChatsDone(tasks.flatMap { links.chats(of: $0) })
     }
 
+    /// The commit button of a card. In the task's own worktree only its work is
+    /// there; anywhere else every change goes in, so the user is told before.
+    func commitTask(_ card: WorkCard, project id: UUID) {
+        guard let project = list.known.first(where: { $0.id == id }),
+              busyTasks.insert(card.id).inserted else { return }
+        let worktree = links(of: id).worktree(of: card.id)
+            .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let task = card.id
+        Task {
+            defer { busyTasks.remove(task) }
+            let folders: [String]
+            if let worktree {
+                folders = [worktree.path]
+            } else {
+                folders = (try? project.loadFolders().map(\.path)) ?? []
+            }
+            let found = await Task.detached { () -> [GitSnapshot] in
+                var roots: [String] = []
+                for folder in folders {
+                    if let root = GitRepository.find(from: folder)?.root, !roots.contains(root) { roots.append(root) }
+                }
+                return roots.compactMap { try? GitRepository(root: $0).snapshot() }
+            }.value
+            guard !found.isEmpty else {
+                return report("Không commit được", "Dự án này không phải repository git.")
+            }
+            let changed = found.filter { $0.state.changeCount > 0 || $0.operation == .merge }
+            // Work an AI committed in the worktree without the task's line still has to go in.
+            var isAhead = false
+            if let worktree { isAhead = await worktreeState(worktree).map { $0.ahead > 0 } ?? false }
+            guard !changed.isEmpty || isAhead else {
+                return report("Không có thay đổi để commit", worktree.map {
+                    "Worktree của công việc không có file nào chưa commit và không có commit nào chưa vào \($0.base)."
+                } ?? "Các thay đổi có thể đã được commit trước đó.")
+            }
+            if let stuck = changed.first(where: { !$0.state.conflicts.isEmpty || $0.operation != nil }) {
+                return report(
+                    "Không commit được",
+                    "\(stuck.root) đang có xung đột hoặc merge, rebase dở. Xử lý ở Source Control trước."
+                )
+            }
+            // Said before anything is committed.
+            var bases: [String: String] = [:]
+            if worktree == nil {
+                for repository in changed {
+                    let root = repository.root
+                    do {
+                        let target = try await Task.detached { try GitRepository(root: root).checkedOutBase() }.value
+                        guard target.isCurrent else {
+                            return report(
+                                "Chưa commit",
+                                "\(root) đang ở nhánh \(repository.state.branch ?? "(HEAD tách rời)"), không phải \(target.base). "
+                                    + "Chuyển về \(target.base) rồi thử lại, hoặc commit ở Source Control."
+                            )
+                        }
+                        bases[root] = target.base
+                    } catch {
+                        return report("Chưa commit", error.localizedDescription)
+                    }
+                }
+            }
+            guard let message = askCommitMessage(for: card, changed: changed, worktree: worktree) else { return }
+            var committed: [String] = []
+            var unpushed: [String] = []
+            do {
+                for repository in changed {
+                    let root = repository.root
+                    try await Task.detached {
+                        let git = GitRepository(root: root)
+                        try git.stageAll()
+                        try git.commit(message: message, tasks: [task])
+                    }.value
+                    committed.append(root)
+                }
+                // In a worktree the commit goes to the task's branch, merged next.
+                let results: [TaskMergeResult]
+                if let worktree {
+                    results = [try await Task.detached { try Self.repository(of: worktree).merge(worktree) }.value]
+                } else {
+                    var found: [TaskMergeResult] = []
+                    for repository in changed {
+                        guard let base = bases[repository.root] else { continue }
+                        let root = repository.root
+                        let result = try await Task.detached { try GitRepository(root: root).pushBase(base) }.value
+                        found.append(result)
+                        if case .conflicts = result { break }
+                    }
+                    results = found
+                }
+                for result in results {
+                    switch result {
+                    case .conflicts(let branch, let files):
+                        refresh()
+                        return reportConflicts(branch: branch, files: files, worktree: worktree)
+                    case .merged(_, let pushError):
+                        if let pushError { unpushed.append(pushError) }
+                    }
+                }
+                finishTasks([task], in: id)
+                if !unpushed.isEmpty {
+                    report("Đã commit trên máy nhưng chưa push được", unpushed.joined(separator: "\n"))
+                }
+            } catch {
+                let before = committed.isEmpty ? "" : "\n\nĐã commit (chưa push) ở: \(committed.joined(separator: ", "))"
+                report("Chưa commit và push được", error.localizedDescription + before)
+            }
+            refresh()
+        }
+    }
+
+    private func reportConflicts(branch: String, files: [String], worktree: TaskWorktree?) {
+        let list = files.prefix(15).joined(separator: "\n")
+            + (files.count > 15 ? "\n… và \(files.count - 15) file nữa" : "")
+        let fix = if let worktree, branch == worktree.branch {
+            "Mở chat của task và nhờ AI merge \(worktree.base) vào \(worktree.branch), sửa xung đột, commit. Kiểm tra lại rồi bấm Merge."
+        } else {
+            "Commit đã tạo trên máy nhưng chưa push. Merge \(branch) và sửa xung đột ở thư mục gốc rồi push."
+        }
+        report("Xung đột khi merge \(branch), đã dừng lại", list + "\n\n" + fix)
+    }
+
+    /// Nil when the user cancels.
+    private func askCommitMessage(for card: WorkCard, changed: [GitSnapshot], worktree: TaskWorktree?) -> String? {
+        let count = changed.reduce(0) { $0 + $1.state.changeCount }
+        let files = changed.flatMap { repository in
+            let name = changed.count > 1 ? URL(fileURLWithPath: repository.root).lastPathComponent + "/" : ""
+            let state = repository.state
+            return (state.staged + state.unstaged).map { name + $0.path }
+        }
+        var seen: Set<String> = []
+        let unique = files.filter { seen.insert($0).inserted }
+        var list = unique.prefix(10).joined(separator: "\n")
+        if unique.count > 10 { list += "\n… và \(unique.count - 10) file nữa" }
+
+        let alert = NSAlert()
+        if let worktree {
+            alert.messageText = "Commit và push \(worktree.base)?"
+            let step = count > 0
+                ? "Commit \(count) thay đổi trong worktree của công việc này vào \(worktree.branch), "
+                : "Worktree không còn file chưa commit. Các commit của \(worktree.branch) được "
+            alert.informativeText = step
+                + "merge vào \(worktree.base) rồi push lên remote, kể cả các commit trên \(worktree.base) chưa push. "
+                + "Có xung đột thì dừng.\n\n\(list)"
+        } else {
+            alert.messageText = "Commit TẤT CẢ thay đổi và push?"
+            alert.informativeText = "Công việc này không dùng worktree nên không tách được thay đổi của từng task. "
+                + "Commit sẽ gồm toàn bộ \(count) thay đổi đang có, kể cả của task khác hoặc bạn tự sửa (nếu có). "
+                + "Sau đó merge commit mới trên remote và push, kể cả các commit trước đó chưa push. "
+                + "Có xung đột thì dừng; xong thì công việc chuyển sang cột hoàn thành.\n\n\(list)"
+        }
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.placeholderString = "Nội dung commit"
+        field.stringValue = card.title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        alert.accessoryView = field
+        alert.addButton(withTitle: worktree == nil ? "Commit tất cả và push" : "Commit và push")
+        alert.addButton(withTitle: "Hủy")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let message = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Git takes no empty message.
+        return message.isEmpty ? card.displayTitle : message
+    }
+
     func state(of chat: TaskChat) -> TaskChatState {
         guard let app = chat.chatApp else { return .idle }
         if isWaiting(chat.id, app: app) { return .waiting }
@@ -151,10 +322,14 @@ extension ProjectsViewModel {
         return isUnread(chat.id, app: app) ? .unread : .idle
     }
 
-    /// What a card shows of its chats; nil when it has none.
-    func chatState(ofTask task: UUID, in project: UUID) -> TaskChatState? {
-        let states = (taskLinks[project]?.chats(of: task) ?? []).map(state)
-        return [.waiting, .working, .unread, .idle].first(where: states.contains)
+    /// What a card shows of its chats: each app it was handed to, once.
+    func chatSigns(ofTask task: UUID, in project: UUID) -> [TaskChatSign] {
+        let chats = taskLinks[project]?.chats(of: task) ?? []
+        return ChatApp.allCases.compactMap { app in
+            let states = chats.filter { $0.chatApp == app }.map(state)
+            return [TaskChatState.waiting, .working, .unread, .idle].first(where: states.contains)
+                .map { TaskChatSign(app: app, state: $0) }
+        }
     }
 
     /// The chats of a project's folders, for their titles and to link one by hand.
@@ -245,12 +420,7 @@ extension ProjectsViewModel {
                         report("Đã merge trên máy nhưng chưa push được", pushError)
                     }
                 case .conflicts(let branch, let files):
-                    let list = files.prefix(15).joined(separator: "\n")
-                        + (files.count > 15 ? "\n… và \(files.count - 15) file nữa" : "")
-                    let fix = branch == worktree.branch
-                        ? "Mở chat của task và nhờ AI merge \(worktree.base) vào \(worktree.branch), sửa xung đột, commit. Kiểm tra lại rồi bấm Merge."
-                        : "\(worktree.base) trên máy và trên remote xung đột nhau. Sửa ở thư mục gốc trước."
-                    report("Xung đột khi merge \(branch), đã dừng lại", list + "\n\n" + fix)
+                    reportConflicts(branch: branch, files: files, worktree: worktree)
                 }
             } catch {
                 report("Chưa merge được", error.localizedDescription)

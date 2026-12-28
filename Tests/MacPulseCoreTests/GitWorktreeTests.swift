@@ -78,6 +78,44 @@ struct GitWorktreeTests {
         #expect(state.state.changeCount == 0)
     }
 
+    @Test("A commit on main is pushed after taking in the remote's")
+    func pushBase() throws {
+        let (repository, other, root) = try makeRepositories()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(try repository.checkedOutBase() == ("main", true))
+        try write("theirs\n", to: "theirs.txt", in: other)
+        try other.stageAll()
+        try other.commit(message: "theirs")
+        try other.push()
+        try write("mine\n", to: "mine.txt", in: repository)
+        try repository.stageAll()
+        try repository.commit(message: "mine")
+        #expect(try repository.pushBase("main") == .merged(pushed: true, pushError: nil))
+        try other.pull()
+        #expect(FileManager.default.fileExists(atPath: other.root + "/mine.txt"))
+
+        try repository.createBranch("feature")
+        #expect(try repository.checkedOutBase() == ("main", false))
+    }
+
+    @Test("A conflict with the remote stops the push and keeps the commit")
+    func pushBaseConflict() throws {
+        let (repository, other, root) = try makeRepositories()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (checkout, text) in [(other, "theirs\n"), (repository, "mine\n")] {
+            try write(text, to: "a.txt", in: checkout)
+            try checkout.stageAll()
+            try checkout.commit(message: text)
+        }
+        try other.push()
+        let head = try repository.snapshot().state.head
+        #expect(try repository.pushBase("main") == .conflicts(branch: "origin/main", files: ["a.txt"]))
+        let after = try repository.snapshot()
+        #expect(after.state.head == head)
+        #expect(after.operation == nil)
+        #expect(after.state.changeCount == 0)
+    }
+
     private func makeRepositories() throws -> (GitRepository, GitRepository, URL) {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("mp-worktree-\(UUID().uuidString)").resolvingSymlinksInPath()
