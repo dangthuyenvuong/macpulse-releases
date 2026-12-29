@@ -82,6 +82,10 @@ final class ProjectsViewModel {
     var taskLinks: [UUID: TaskLinks] = [:]
     /// Tasks whose worktree is being made or merged.
     var busyTasks: Set<UUID> = []
+    /// Why the last background run of a task did not start.
+    var backgroundProblems: [UUID: BackgroundProblem] = [:]
+    /// The sign-in of the `claude` command, started from a task.
+    let claudeLogin = ClaudeLogin()
     private var loadedBoardsID: UUID?
     /// Whether the boards shown are in the project's .macpulse folder.
     @ObservationIgnored private var boardsAreSaved = false
@@ -857,6 +861,14 @@ final class ProjectsViewModel {
     /// app, the chat opens in a terminal.
     func showInApp(_ chat: ChatSession, in project: DevProject) {
         markChatSeen(chat.id, app: chat.app)
+        guard chat.app == .claude else { return present(chat, in: project) }
+        Task {
+            guard await releaseBackgroundChat(chat.id) else { return }
+            present(chat, in: project)
+        }
+    }
+
+    private func present(_ chat: ChatSession, in project: DevProject) {
         guard let url = chat.desktopURL, open(url, in: chat.app) else { return openInTerminal(chat, in: project) }
         if docksChat { ClaudeDock.shared.placeWhenReady() }
     }

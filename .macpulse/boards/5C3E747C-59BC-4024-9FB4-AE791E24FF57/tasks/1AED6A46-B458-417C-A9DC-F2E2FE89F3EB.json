@@ -1,6 +1,6 @@
 {
   "assignee" : "",
-  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820232204.064842,
   "history" : [
     {
@@ -27,10 +27,16 @@
       "date" : 820232603.314143,
       "id" : "18915473-254D-44DA-8CFF-76D2C84536D9",
       "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820232738.438653,
+      "id" : "AC9D6055-8AC9-4CB0-8548-7C03A90858BB",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "1AED6A46-B458-417C-A9DC-F2E2FE89F3EB",
   "notes" : "Hiện tại khi click giao việc cho AI thì sẽ mở ngay nền tảng đã chọn, tôi muốn tối ưu hơn như sau: khi usẻ chọn giao việc cho AI thì chưa chạy ngay mà cho phép user chọn model, effort ngay trong phần quản lý task, và hiển thị button thực thi , khi user click button thực thi thì mới chạy platform, vì lúc đầu user chỉ mới chạy giao việc cho AI chưa có ý định chạy, user cần cài đặt các thông tin khác",
   "priority" : "normal",
+  "progress" : 100,
   "title" : "Tối ưu AI Agent cho công việc"
 }

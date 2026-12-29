@@ -102,6 +102,10 @@ public struct TaskChat: Codable, Hashable, Sendable {
 public struct TaskAssignment: Codable, Hashable, Sendable {
     public var app: String
     public var inWorktree: Bool
+    /// Claude only: false or nil runs it in the background. Optional: older files have none.
+    public var opensInApp: Bool?
+    /// Nil until something is picked, for the choice made last time.
+    public var background: BackgroundOptions?
 
     public init(app: ChatApp, inWorktree: Bool) {
         self.app = app.rawValue

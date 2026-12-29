@@ -35,7 +35,7 @@ struct TaskCommit: Identifiable, Equatable, Sendable {
 
 extension ProjectsViewModel {
     /// The folder a task's chats are started in and listed under.
-    private func taskChatFolder(_ app: ChatApp, of project: DevProject) -> String? {
+    func taskChatFolder(_ app: ChatApp, of project: DevProject) -> String? {
         project.chatProject(for: app) ?? (try? project.loadFolders().first?.path)
     }
 
@@ -45,7 +45,7 @@ extension ProjectsViewModel {
         return loaded ?? TaskLinks()
     }
 
-    private func changeLinks(of project: UUID, _ change: (inout TaskLinks) -> Void) {
+    func changeLinks(of project: UUID, _ change: (inout TaskLinks) -> Void) {
         let file = TaskLinks.file(projectsFile: store.fileURL, project: project)
         do {
             var links = try TaskLinks.load(file)
@@ -98,17 +98,22 @@ extension ProjectsViewModel {
         }
     }
 
-    private func openChat(
-        _ card: WorkCard, board: UUID, project id: UUID, app: ChatApp, folder: String,
-        storage: WorkBoardStore, worktree: TaskWorktree?
-    ) {
+    func taskPrompt(_ card: WorkCard, board: UUID, storage: WorkBoardStore, worktree: TaskWorktree?) -> String {
         // `.macpulse/boards`, so the rules are beside it.
-        let prompt = TaskPrompt.text(
+        TaskPrompt.text(
             for: card,
             taskFile: storage.boardFolder(board).appendingPathComponent("tasks/\(card.id.uuidString).json").path,
             rules: storage.folder.deletingLastPathComponent().appendingPathComponent("AGENTS.md").path,
             worktree: worktree
         )
+    }
+
+    private func openChat(
+        _ card: WorkCard, board: UUID, project id: UUID, app: ChatApp, folder: String,
+        storage: WorkBoardStore, worktree: TaskWorktree?
+    ) {
+        // `.macpulse/boards`, so the rules are beside it.
+        let prompt = taskPrompt(card, board: board, storage: storage, worktree: worktree)
         guard let url = app.newChatURL(folder: worktree?.path ?? folder, prompt: prompt) else { return }
         changeLinks(of: id) { $0.expect(card.id) }
         // Kept when the app did not open, so that it can be run again.
@@ -137,7 +142,7 @@ extension ProjectsViewModel {
         }
     }
 
-    private func startTasks(_ tasks: [UUID], in project: UUID) {
+    func startTasks(_ tasks: [UUID], in project: UUID) {
         guard let saved = try? boardStore(of: project)?.load() else { return }
         _ = updateBoards(of: project, fallback: saved) { data in
             for i in data.boards.indices {
@@ -457,7 +462,7 @@ extension ProjectsViewModel {
         }
     }
 
-    private func confirmTask(_ title: String, _ message: String, action: String) -> Bool {
+    func confirmTask(_ title: String, _ message: String, action: String) -> Bool {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
@@ -467,7 +472,7 @@ extension ProjectsViewModel {
     }
 
     /// An alert, because the task's window may be in front of the main one.
-    private func report(_ title: String, _ message: String) {
+    func report(_ title: String, _ message: String) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
@@ -479,8 +484,11 @@ extension ProjectsViewModel {
         guard let app = chat.chatApp else { return }
         if let known, let project = list.known.first(where: { $0.id == id }) {
             showInApp(known, in: project)
-        } else if let url = app.chatURL(id: chat.id), NSWorkspace.shared.open(url), docksChat {
-            ClaudeDock.shared.placeWhenReady()
+        } else if let url = app.chatURL(id: chat.id) {
+            Task {
+                if app == .claude, !(await releaseBackgroundChat(chat.id)) { return }
+                if NSWorkspace.shared.open(url), docksChat { ClaudeDock.shared.placeWhenReady() }
+            }
         }
     }
 }

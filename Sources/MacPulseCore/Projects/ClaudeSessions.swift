@@ -116,24 +116,75 @@ public actor ClaudeCatalog: ChatCatalog {
         Set(running().filter { !$0.value.isWaiting }.keys)
     }
 
-    /// Each chat that is working, or waiting for an answer, with the folder its
-    /// process runs in.
-    private func running() -> [String: (directory: String, isWaiting: Bool)] {
+    /// A chat a background job holds, which the desktop app will not open until
+    /// the job is stopped.
+    public struct BackgroundJob: Equatable, Sendable {
+        public let id: String
+        public let isBusy: Bool
+        public let isWaiting: Bool
+        /// Its Remote Control id, when it has one.
+        public var remoteID: String? = nil
+
+        /// The desktop app shows a session by this while the job goes on. Only a
+        /// real id goes into the link.
+        public var liveURL: URL? {
+            guard let remoteID, remoteID.wholeMatch(of: /session_[A-Za-z0-9]+/) != nil else { return nil }
+            return URL(string: "claude://code/\(remoteID)")
+        }
+    }
+
+    public func backgroundJob(of sessionID: String) -> BackgroundJob? {
+        records().first { $0["sessionId"] as? String == sessionID && $0["kind"] as? String == "bg" }
+            .flatMap { record in
+                (record["jobId"] as? String).map {
+                    BackgroundJob(
+                        id: $0, isBusy: record["status"] as? String == "busy",
+                        isWaiting: record["status"] as? String == "waiting",
+                        remoteID: record["bridgeSessionId"] as? String
+                    )
+                }
+            }
+    }
+
+    /// The records of the processes still running.
+    private func records() -> [[String: Any]] {
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: live, includingPropertiesForKeys: [.fileSizeKey]
         )) ?? []
-        var result: [String: (directory: String, isWaiting: Bool)] = [:]
+        var result: [[String: Any]] = []
         for url in urls.filter({ $0.pathExtension == "json" }).prefix(500) {
             guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 100_000,
                   let data = try? Data(contentsOf: url),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let status = object["status"] as? String, status == "busy" || status == "waiting",
-                  let id = object["sessionId"] as? String,
                   // A process that crashed leaves its record behind.
                   let pid = (object["pid"] as? Int).flatMap(pid_t.init(exactly:)), pid > 0,
                   kill(pid, 0) == 0 || errno == EPERM
             else { continue }
+            result.append(object)
+        }
+        return result
+    }
+
+    /// Each chat that is working, or waiting for an answer, with the folder its
+    /// process runs in.
+    private func running() -> [String: (directory: String, isWaiting: Bool)] {
+        var result: [String: (directory: String, isWaiting: Bool)] = [:]
+        for object in records() {
+            guard let status = object["status"] as? String, status == "busy" || status == "waiting",
+                  let id = object["sessionId"] as? String
+            else { continue }
             result[id] = (object["cwd"] as? String ?? "", status == "waiting")
+        }
+        return result
+    }
+
+    /// Background chats that finished a turn: the desktop app has no record of them.
+    private func finishedInBackground() -> [String: (directory: String, date: Date)] {
+        var result: [String: (directory: String, date: Date)] = [:]
+        for object in records() where object["kind"] as? String == "bg" && object["status"] as? String == "idle" {
+            guard let id = object["sessionId"] as? String, let date = object["statusUpdatedAt"] as? Double
+            else { continue }
+            result[id] = (object["cwd"] as? String ?? "", Date(timeIntervalSince1970: date / 1000))
         }
         return result
     }
@@ -143,6 +194,7 @@ public actor ClaudeCatalog: ChatCatalog {
     public func activity() -> [ChatActivity] {
         let known = desktopSessions()
         let live = running()
+        let background = finishedInBackground()
         let replaced = Set(known.values.flatMap(\.priorIDs))
         // A record can outlive its transcript, and such a chat is not listed.
         let folders = (try? FileManager.default.contentsOfDirectory(
@@ -152,13 +204,14 @@ public actor ClaudeCatalog: ChatCatalog {
         return listed.subtracting(replaced).compactMap { id in
             let record = known[id]
             let state = live[id]
-            guard record?.isArchived != true, state != nil || record?.finished != nil,
-                  let directory = record?.origin ?? record?.directory ?? state?.directory,
+            let finished = record?.finished ?? background[id]?.date
+            guard record?.isArchived != true, state != nil || finished != nil,
+                  let directory = record?.origin ?? record?.directory ?? state?.directory ?? background[id]?.directory,
                   let project = Self.projectPath(of: directory)
             else { return nil }
             return ChatActivity(
                 id: id, project: project, isBusy: state?.isWaiting == false,
-                finishedAt: state == nil ? record?.finished : nil, seenAt: record?.focused,
+                finishedAt: state == nil ? finished : nil, seenAt: record?.focused,
                 isWaiting: state?.isWaiting == true
             )
         }

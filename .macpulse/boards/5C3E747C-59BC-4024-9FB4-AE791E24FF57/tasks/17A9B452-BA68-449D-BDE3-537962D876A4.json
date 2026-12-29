@@ -1,0 +1,36 @@
+{
+  "assignee" : "",
+  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "created" : 820235245.894511,
+  "history" : [
+    {
+      "date" : 820235251.449354,
+      "id" : "FCEFF976-CFED-4773-A3C0-82C91E71D7E2",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820235252.198789,
+      "id" : "FA6430D2-1CFA-49DF-AE86-E6EF23C4747A",
+      "text" : "Đổi tên thành “Tối ưu AI”"
+    },
+    {
+      "date" : 820235255.738572,
+      "id" : "FB716DD5-DD89-491A-9D2A-852FDD222B0D",
+      "text" : "Đổi tên thành “Tối ưu AI Agent cho công việc”"
+    },
+    {
+      "date" : 820236002.879351,
+      "id" : "5536DFF5-A705-488F-B547-C745DA193D86",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820236466.803593,
+      "id" : "1BE02BE8-8A1D-4A8E-B56E-8404901870F8",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    }
+  ],
+  "id" : "17A9B452-BA68-449D-BDE3-537962D876A4",
+  "notes" : "Hiên tại phần giao việc cho AI đang chạy bằng phần mền mà không phải là background, như vậy phải tốn công user nhấn enter, tôi cần cho phép chạy background, nhưng claude có vấn đề là claude code cli cần đăng nhập riêng claude code, vì vậy hãy tôi ưu theo hướng UX thuận tiện nhất như sau:\n- User chọn giao việc cho AI, sẽ có thêm chọn lựa chọn chạy background, nếu chọn chạy background thì thêm chọn model, effort, permission,...., mặc định là chạy background\n- Mặc dù là chọn background nhưng khi user chọn mở chat thì chat đó vẫn được mở trong phần mền, không mở trong terminal\n- claude code cli yêu cầu đăng nhập thì phải hiển thị và câu lệnh đăng nhập, user click chạy sẽ tự đăng nhập ngay trên task công việc",
+  "priority" : "normal",
+  "title" : "Tối ưu AI Agent cho công việc"
+}
