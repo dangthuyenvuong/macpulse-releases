@@ -1,6 +1,6 @@
 {
   "assignee" : "",
-  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820168618.377981,
   "history" : [
     {
@@ -24,13 +24,19 @@
       "text" : "Chuyển sang “Đang làm”"
     },
     {
-      "date" : 820168801.871240,
+      "date" : 820168801.87124,
       "id" : "1F1A8013-EA03-42C5-9ACF-C573078BC043",
       "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820168825.803625,
+      "id" : "F30F9062-BBE5-4400-ADEA-F05E4850426E",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "E8D8E8FD-5DD7-4BD0-B7BC-55F8F3A4E961",
   "notes" : "![Hình dán](images/7252E83D-F3ED-4B9F-92B9-F82930577C94.png)\nUpdate lại trạng thái AI Agent đang hoạt động thì icon logoi sẽ có animation thay vì icon ai kế bê",
   "priority" : "normal",
+  "progress" : 100,
   "title" : "Update AI agent"
 }

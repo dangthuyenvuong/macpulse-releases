@@ -51,11 +51,21 @@ struct TaskWorkTests {
         let card = WorkCard(columnID: todo), finished = WorkCard(columnID: done)
         board.cards = [card, finished]
         board.start(card.id)
-        #expect(board.commitTargets.map(\.id) == [card.id])
-        #expect(board.finishedCards.map(\.id) == [finished.id])
         board.start(finished.id)
         #expect(board.cards.first { $0.id == card.id }?.columnID == doing)
         #expect(board.cards.first { $0.id == finished.id }?.columnID == done)
+    }
+
+    @Test("Only tasks waiting for a check are offered for a commit")
+    func commitTargets() {
+        var board = WorkBoard("B")
+        board.columns.insert(WorkBoard.Column("Kiểm tra lại"), at: 2)
+        let cards = board.columns.map { WorkCard(columnID: $0.id) }
+        var archived = WorkCard(columnID: board.columns[2].id)
+        archived.archived = Date()
+        board.cards = cards + [archived]
+        #expect(board.commitTargets.map(\.id) == [cards[2].id])
+        #expect(board.namedCards.map(\.id) == cards.map(\.id))
     }
 
     @Test("A committed task goes to the column that finishes cards")

@@ -353,11 +353,11 @@ extension ProjectsViewModel {
     }
 
     /// Nil when the boards cannot be read.
-    func commitTargets(of project: UUID) async -> (open: [WorkCard], finished: [WorkCard])? {
+    func commitTargets(of project: UUID) async -> (all: [WorkCard], offered: [WorkCard])? {
         guard let storage = boardStore(of: project) else { return nil }
         return await Task.detached {
             (try? storage.load()).map {
-                ($0.boards.flatMap(\.commitTargets), $0.boards.flatMap(\.finishedCards))
+                ($0.boards.flatMap(\.namedCards), $0.boards.flatMap(\.commitTargets))
             }
         }.value
     }

@@ -1,0 +1,52 @@
+{
+  "assignee" : "",
+  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "created" : 820228760.170317,
+  "history" : [
+    {
+      "date" : 820228765.146726,
+      "id" : "ABE4D072-0951-433F-8691-4C737DBDE5D8",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820228766.859767,
+      "id" : "E03E75C3-12E0-4856-B063-5971736C8EEF",
+      "text" : "Đổi tên thành “Tôi ưu AI”"
+    },
+    {
+      "date" : 820228768.271521,
+      "id" : "B6494EC6-71FA-4665-9F4D-9192C3493EC0",
+      "text" : "Đổi tên thành “Tôi ưu AI Agent cho”"
+    },
+    {
+      "date" : 820228770.170436,
+      "id" : "F3775EB6-AC8A-4D37-9AB2-1659D7F8BB5B",
+      "text" : "Đổi tên thành “Tôi ưu AI Agent cho công việc”"
+    },
+    {
+      "date" : 820228853.02467,
+      "id" : "D16607DA-01D0-479A-B1B4-A9EC5581B4C8",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820228918.237935,
+      "id" : "1CD9CEA5-76F5-42EC-8527-BFBC4B02A14E",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820228993.587744,
+      "id" : "FD6AF08E-E892-4A84-A9E2-AC7A884C0396",
+      "text" : "Chuyển sang “Hoàn thành”"
+    },
+    {
+      "date" : 820229020.344167,
+      "id" : "F94847BD-8DAE-4F44-9EF3-231BBD8FF066",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    }
+  ],
+  "id" : "6C7C2CE0-F0FF-4C9D-9836-30B9D14E8630",
+  "notes" : "Hiện tại phần chọn task trong source control hiển thị task ở nhiều trạng thái khác nhau gây khó tìm kiếm, hãy update lại chỉ hiển thị các task đang ở trạng thái kiểm tra lại, vì user thường sẽ chọn tự động nhưng đôi lúc có những commit làm nhiều task thì phải chọn tay, và các task được chọn nên chỉ hiển thị ở trạng thái kiểm tra lại\n",
+  "priority" : "normal",
+  "progress" : 100,
+  "title" : "Tôi ưu AI Agent cho công việc"
+}

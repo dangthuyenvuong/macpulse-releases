@@ -190,16 +190,15 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
         return cards.filter { $0.archived == nil && $0.percent < 100 && !finished.contains($0.columnID) }.count
     }
 
-    /// The tasks a commit can be for: those in hand, then those still to do.
+    /// The tasks offered for a commit: those whose work waits to be checked.
     public var commitTargets: [WorkCard] {
-        let open = columns.filter { !$0.finishesCards }
-        return (open.dropFirst() + open.prefix(1)).flatMap { ordered(cards, in: $0) }
+        columns.filter(\.awaitsReview).flatMap { ordered(cards, in: $0) }
     }
 
-    /// Not offered for a commit, but one may still name them: a commit taken back
-    /// brings its tasks along.
-    public var finishedCards: [WorkCard] {
-        columns.filter(\.finishesCards).flatMap { ordered(cards, in: $0) }
+    /// Every card on the board. A commit may name one that is not offered: a
+    /// commit taken back brings its tasks along.
+    public var namedCards: [WorkCard] {
+        columns.flatMap { ordered(cards, in: $0) }
     }
 
     /// The cards shown in a column, in order: pinned first.

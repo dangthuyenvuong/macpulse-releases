@@ -12,7 +12,7 @@ struct SourceControlSidebar: View {
     @State private var limits: [String: Int] = [:]
     @State private var targets: [WorkCard] = []
     /// Listed only while picked.
-    @State private var finished: Set<UUID> = []
+    @State private var offered: [UUID] = []
     /// The repository whose task list is open.
     @State private var choosingTasks: String?
     private static let pageSize = 100
@@ -24,8 +24,8 @@ struct SourceControlSidebar: View {
             // Boards change from outside: the task window, an AI, git.
             while !Task.isCancelled {
                 if let found = await model.commitTargets(of: project.id) {
-                    targets = found.open + found.finished
-                    finished = Set(found.finished.map(\.id))
+                    targets = found.all
+                    offered = found.offered.map(\.id)
                     // A task removed since is not committed for.
                     let ids = Set(targets.map(\.id))
                     for root in git.repositories.map(\.root) {
@@ -403,7 +403,8 @@ struct SourceControlSidebar: View {
 
     private func listedTargets(_ root: String) -> [WorkCard] {
         let picked = git.tasks[root] ?? []
-        return targets.filter { !finished.contains($0.id) || picked.contains($0.id) }
+        // A picked task that left the column stays listed, to be unticked.
+        return targets.filter { offered.contains($0.id) || picked.contains($0.id) }
     }
 
     private func taskPicker(_ root: String) -> some View {
