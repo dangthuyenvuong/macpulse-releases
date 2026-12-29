@@ -141,7 +141,7 @@ struct TaskTerminalGroupingTests {
         try write("""
         { "tasks": [
           { "label": "build", "type": "shell", "command": "make", "toolbarButton": "Build",
-            "icon": { "id": "tools" } },
+            "icon": { "id": "tools" }, "presentation": { "close": true } },
           { "label": "lint", "type": "shell", "command": "ls", "toolbarButton": true },
           { "label": "off", "type": "shell", "command": "ls", "toolbarButton": false },
           { "label": "server", "type": "shell", "command": "ls" }
@@ -150,7 +150,7 @@ struct TaskTerminalGroupingTests {
 
         let loaded = RunConfigurations.load(root: root.path)
         #expect(loaded.buttons == [
-            ToolbarButton(task: "build", title: "Build", icon: "tools"),
+            ToolbarButton(task: "build", title: "Build", icon: "tools", closesTerminal: true),
             ToolbarButton(task: "lint", title: "lint"),
         ])
         #expect(try loaded.commandsForAllTasks().map(\.name) == ["off", "server"])
@@ -176,6 +176,15 @@ struct TaskTerminalGroupingTests {
         }
         store.remove(run.terminalID)
         #expect(store.load().isEmpty)
+
+        // The wish to close outlives a restart, and records saved before it still load.
+        let closing = ButtonRun(
+            terminalID: UUID(), projectID: UUID(), itemID: "button:x:build", title: "Build", closesTerminal: true
+        )
+        try store.save(closing)
+        #expect(store.load() == [closing])
+        let old = #"{"terminalID":"\#(UUID())","projectID":"\#(UUID())","itemID":"i","title":"t"}"#
+        #expect(try JSONDecoder().decode(ButtonRun.self, from: Data(old.utf8)).closesTerminal == nil)
     }
 
     @Test("Members of a group are listed together")

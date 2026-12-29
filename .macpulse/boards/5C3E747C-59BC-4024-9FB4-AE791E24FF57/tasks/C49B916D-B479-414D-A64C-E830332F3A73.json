@@ -1,0 +1,46 @@
+{
+  "assignee" : "",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
+  "created" : 820238845.221623,
+  "history" : [
+    {
+      "date" : 820238849.078251,
+      "id" : "59C72C95-0CFC-417B-84D2-2EBD3A3DB82F",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820238854.414644,
+      "id" : "F15F4841-E714-4C08-B59C-ECF42150A651",
+      "text" : "Đổi tên thành “Fix lỗi chức năng”"
+    },
+    {
+      "date" : 820238856.279089,
+      "id" : "E78B7BCD-50E1-4667-8B59-0014431DDCAC",
+      "text" : "Đổi tên thành “Fix lỗi chức năng delete ta”"
+    },
+    {
+      "date" : 820238857.277107,
+      "id" : "38A5664F-89DB-40A8-AC03-018A5C82B7AD",
+      "text" : "Đổi tên thành “Fix lỗi chức năng delete task”"
+    },
+    {
+      "date" : 820239050.313177,
+      "id" : "36E21A98-F838-4DCD-872A-6ABDBBDF66D8",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820239248.2425759,
+      "id" : "D3A57912-38CA-4DB8-B60F-9B62DA0A6DE4",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820239520.6115079,
+      "id" : "C7193464-6791-4607-946D-93C3BC7C5121",
+      "text" : "Chuyển sang “Hoàn thành”"
+    }
+  ],
+  "id" : "C49B916D-B479-414D-A64C-E830332F3A73",
+  "notes" : "Hiện tại khi chuột phải vào task item thì menu hiển thị không chính xác vị trí, ngoài ra nên thêm icon 3 chấm đặt gốc phải phía trên các icon AI agent, hover sẽ hiển thị, click vào sẽ hiển thị menu thay vì chỉ chuột phải, như vậy sẽ thân thiện hơn",
+  "priority" : "normal",
+  "title" : "Fix lỗi chức năng delete task"
+}

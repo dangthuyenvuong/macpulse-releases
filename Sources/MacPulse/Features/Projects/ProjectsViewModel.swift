@@ -1247,7 +1247,8 @@ final class ProjectsViewModel {
                 // Without its record the command still runs, it just is not reported.
                 do {
                     try buttonRuns.began(ButtonRun(
-                        terminalID: terminalID, projectID: project.id, itemID: itemID, title: button.title
+                        terminalID: terminalID, projectID: project.id, itemID: itemID, title: button.title,
+                        closesTerminal: button.closesTerminal
                     ))
                 } catch {
                     return script
@@ -1267,11 +1268,12 @@ final class ProjectsViewModel {
 
     private func checkButtonRuns() {
         guard !buttonRuns.running.isEmpty else { return }
-        buttonRuns.check { run in
+        let closing = buttonRuns.check { run in
             guard let session = terminals(for: run.projectID).sessions.first(where: { $0.id == run.terminalID })
             else { return .gone }
             return session.isExited || session.isAwaitingClose ? .idle : .busy
         }
+        closing.forEach { closeTerminal($0.terminalID, in: $0.projectID) }
     }
 
     private func loadConfigurations(_ root: String, in project: DevProject) -> RunConfigurations {

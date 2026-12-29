@@ -22,13 +22,15 @@ struct ButtonRunBanner: View {
                 }
 
                 Button("Đóng") { model.buttonRuns.dismiss(result) }
-                Button("Xem terminal") {
-                    model.buttonRuns.dismiss(result)
-                    model.showButtonTerminal(result.run)
-                    show()
+                if !result.closesTerminal {
+                    Button("Xem terminal") {
+                        model.buttonRuns.dismiss(result)
+                        model.showButtonTerminal(result.run)
+                        show()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.selection)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.selection)
             }
             .padding(14)
             .background(Theme.sidebarBackground, in: RoundedRectangle(cornerRadius: 12))
