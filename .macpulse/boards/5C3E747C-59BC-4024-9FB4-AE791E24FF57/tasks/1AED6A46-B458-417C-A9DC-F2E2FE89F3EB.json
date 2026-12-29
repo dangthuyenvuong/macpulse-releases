@@ -1,0 +1,36 @@
+{
+  "assignee" : "",
+  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "created" : 820232204.064842,
+  "history" : [
+    {
+      "date" : 820232210.990941,
+      "id" : "D0E13882-7F26-49BF-9A40-EF5BA50D1497",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820232212.0968,
+      "id" : "B45A4906-3603-44F5-8A94-BE3CD54A7328",
+      "text" : "Đổi tên thành “Tối ưu AI”"
+    },
+    {
+      "date" : 820232215.036363,
+      "id" : "55CE739B-9EC8-43B2-99FE-8DD535A435AA",
+      "text" : "Đổi tên thành “Tối ưu AI Agent cho công việc”"
+    },
+    {
+      "date" : 820232386.073917,
+      "id" : "08B2737F-7FBB-45EA-B445-A80B2CF798F6",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820232603.314143,
+      "id" : "18915473-254D-44DA-8CFF-76D2C84536D9",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    }
+  ],
+  "id" : "1AED6A46-B458-417C-A9DC-F2E2FE89F3EB",
+  "notes" : "Hiện tại khi click giao việc cho AI thì sẽ mở ngay nền tảng đã chọn, tôi muốn tối ưu hơn như sau: khi usẻ chọn giao việc cho AI thì chưa chạy ngay mà cho phép user chọn model, effort ngay trong phần quản lý task, và hiển thị button thực thi , khi user click button thực thi thì mới chạy platform, vì lúc đầu user chỉ mới chạy giao việc cho AI chưa có ý định chạy, user cần cài đặt các thông tin khác",
+  "priority" : "normal",
+  "title" : "Tối ưu AI Agent cho công việc"
+}

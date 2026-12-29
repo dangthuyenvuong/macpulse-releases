@@ -11,8 +11,10 @@ Ngoài phạm vi đợt này: PR, CI, deploy, thông báo macOS.
 
 ## 2. Luồng chính
 
-1. Trên task, bấm **Giao cho AI** và chọn:
-   - Claude Code hoặc ChatGPT (nhớ lựa chọn gần nhất).
+1. Trên task, bấm **Giao cho AI** và chọn (chưa mở gì; lựa chọn lưu trong `task-links`,
+   còn đổi được đến khi bấm **Thực thi**, là lúc bước 2 và 3 chạy. Model và effort không
+   chọn ở MacPulse vì liên kết mở chat không nhận, người dùng tự chọn trong app AI):
+   - Claude Code hoặc ChatGPT.
    - Nơi làm: **nhánh hiện tại** (mặc định) hoặc **worktree riêng**.
    - Repo, chỉ hỏi khi workspace có nhiều repo.
 2. MacPulse tạo nhánh và worktree nếu được chọn.

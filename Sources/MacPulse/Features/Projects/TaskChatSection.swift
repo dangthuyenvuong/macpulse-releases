@@ -10,8 +10,8 @@ struct TaskChatSection: View {
     let archived: Bool
     /// Set while the task waits for review. Offered only while it has no commit.
     let commit: (() -> Void)?
-    /// Saves the task and hands it over, in a worktree or not.
-    let assign: (ChatApp, Bool) -> Void
+    /// Saves the task and opens the chosen app for it, in a worktree or not.
+    let run: (ChatApp, Bool) -> Void
 
     @State private var choices: [ChatSession] = []
     @State private var choosingApp = false
@@ -23,12 +23,16 @@ struct TaskChatSection: View {
 
     private var chats: [TaskChat] { model.links(of: project).chats(of: task) }
     private var worktree: TaskWorktree? { model.links(of: project).worktree(of: task) }
+    private var assignment: TaskAssignment? { model.links(of: project).assignment(of: task) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Công việc AI").font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.secondaryText)
             ForEach(chats, id: \.self) { row($0) }
+            if let assignment, let app = assignment.chatApp, !archived {
+                assignmentBox(assignment, app: app)
+            }
             HStack(spacing: 8) {
                 TaskActionButton(title: "Giao cho AI", icon: "sparkles", tint: TaskTint.assign) { choosingApp = true }
                     .popover(isPresented: $choosingApp, arrowEdge: .bottom) { appPicker }
@@ -49,6 +53,47 @@ struct TaskChatSection: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+    }
+
+    /// The chosen AI, what can still be set, and the button that runs it.
+    private func assignmentBox(_ assignment: TaskAssignment, app: ChatApp) -> some View {
+        let busy = model.busyTasks.contains(task)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ChatAppIcon(app: app, size: 16)
+                Text(app.title)
+                Spacer(minLength: 8)
+                Text("Chưa chạy").foregroundStyle(Theme.secondaryText)
+                IconButton(title: "Bỏ giao việc", icon: "xmark") {
+                    model.setAssignment(nil, task: task, project: project)
+                }
+                .disabled(busy)
+            }
+            .font(.system(size: 13))
+            if worktree == nil {
+                Toggle("Làm trong worktree riêng", isOn: Binding(
+                    get: { assignment.inWorktree },
+                    set: {
+                        useWorktree = $0
+                        model.setAssignment(TaskAssignment(app: app, inWorktree: $0), task: task, project: project)
+                    }
+                ))
+                .toggleStyle(.checkbox).font(.system(size: 12))
+                .disabled(busy)
+            }
+            HStack(spacing: 8) {
+                TaskActionButton(title: "Thực thi", icon: "play.fill", tint: Theme.selection, prominent: true) {
+                    run(app, assignment.inWorktree)
+                }
+                .disabled(busy)
+                if busy { ProgressView().controlSize(.small) }
+                Text("Mở \(app.appName) với nội dung điền sẵn, bạn tự bấm gửi.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.tertiaryText)
+            }
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.bottom, 4)
     }
 
     /// The task's commits, or the way to make the first one.
@@ -218,14 +263,13 @@ struct TaskChatSection: View {
             ForEach(ChatApp.allCases, id: \.self) { app in
                 WorkMenuRow(title: app.title, icon: "bubble.left") {
                     choosingApp = false
-                    assign(app, useWorktree)
+                    model.setAssignment(
+                        TaskAssignment(app: app, inWorktree: assignment?.inWorktree ?? useWorktree),
+                        task: task, project: project
+                    )
                 }
             }
-            if worktree == nil {
-                Toggle("Làm trong worktree riêng", isOn: $useWorktree)
-                    .toggleStyle(.checkbox).font(.system(size: 12)).padding(.top, 6)
-            }
-            Text("Nội dung được điền sẵn, bạn tự bấm gửi.")
+            Text("Chưa mở app. Bấm “Thực thi” khi đã sẵn sàng.")
                 .font(.system(size: 11)).foregroundStyle(Theme.tertiaryText).padding(6)
         }
         .padding(6)

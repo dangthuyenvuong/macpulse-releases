@@ -57,6 +57,11 @@ extension ProjectsViewModel {
         }
     }
 
+    /// Notes which AI a task is to go to. Nothing is opened until it is run.
+    func setAssignment(_ assignment: TaskAssignment?, task: UUID, project: UUID) {
+        changeLinks(of: project) { $0.setAssignment(assignment, of: task) }
+    }
+
     /// Opens a new chat with the task filled in. It is linked once the user sends
     /// it. A task that has a worktree keeps working there.
     func assign(_ card: WorkCard, board: UUID, project id: UUID, to app: ChatApp, inWorktree: Bool) {
@@ -106,7 +111,10 @@ extension ProjectsViewModel {
         )
         guard let url = app.newChatURL(folder: worktree?.path ?? folder, prompt: prompt) else { return }
         changeLinks(of: id) { $0.expect(card.id) }
-        if NSWorkspace.shared.open(url), docksChat { ClaudeDock.shared.placeWhenReady() }
+        // Kept when the app did not open, so that it can be run again.
+        guard NSWorkspace.shared.open(url) else { return }
+        changeLinks(of: id) { $0.setAssignment(nil, of: card.id) }
+        if docksChat { ClaudeDock.shared.placeWhenReady() }
     }
 
     /// Links the chats whose first message names a task that was handed over.

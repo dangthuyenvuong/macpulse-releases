@@ -98,6 +98,19 @@ public struct TaskChat: Codable, Hashable, Sendable {
     public var chatApp: ChatApp? { ChatApp(rawValue: app) }
 }
 
+/// The AI a task is to go to, chosen but not yet run.
+public struct TaskAssignment: Codable, Hashable, Sendable {
+    public var app: String
+    public var inWorktree: Bool
+
+    public init(app: ChatApp, inWorktree: Bool) {
+        self.app = app.rawValue
+        self.inWorktree = inWorktree
+    }
+
+    public var chatApp: ChatApp? { ChatApp(rawValue: app) }
+}
+
 /// The chats of each task of one project. They exist on this machine only, so
 /// this is kept beside the projects list and never in the project.
 public struct TaskLinks: Codable, Equatable, Sendable {
@@ -112,7 +125,20 @@ public struct TaskLinks: Codable, Equatable, Sendable {
     /// The worktree of each task that has its own. Optional: older files have none.
     private var worktrees: [String: TaskWorktree]?
 
+    /// Waiting for the user to run it. Optional: older files have none.
+    private var assignments: [String: TaskAssignment]?
+
     public init() {}
+
+    public func assignment(of task: UUID) -> TaskAssignment? {
+        assignments?[task.uuidString]
+    }
+
+    public mutating func setAssignment(_ assignment: TaskAssignment?, of task: UUID) {
+        var all = assignments ?? [:]
+        all[task.uuidString] = assignment
+        assignments = all.isEmpty ? nil : all
+    }
 
     public func worktree(of task: UUID) -> TaskWorktree? {
         worktrees?[task.uuidString]

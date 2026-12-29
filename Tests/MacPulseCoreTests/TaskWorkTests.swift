@@ -44,6 +44,18 @@ struct TaskWorkTests {
         #expect(try TaskLinks.load(file) == links)
     }
 
+    @Test("A chosen AI is kept until it is run or taken off")
+    func assignment() throws {
+        let task = UUID()
+        var links = TaskLinks()
+        links.setAssignment(TaskAssignment(app: .codex, inWorktree: true), of: task)
+        let saved = try JSONDecoder().decode(TaskLinks.self, from: JSONEncoder().encode(links))
+        #expect(saved.assignment(of: task)?.chatApp == .codex)
+        #expect(saved.assignment(of: task)?.inWorktree == true)
+        links.setAssignment(nil, of: task)
+        #expect(links == TaskLinks())
+    }
+
     @Test("Starting a task moves it out of the to-do column only")
     func start() {
         var board = WorkBoard("B")
