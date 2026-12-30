@@ -32,10 +32,25 @@ final class WorkCardPanel: NSPanel {
 enum WorkCardWindow {
     private(set) static var current: WorkCardPanel?
     private static var projectID: UUID?
+    private static var boardID: UUID?
+    private static var cardID: UUID?
+
+    struct Opened {
+        let project: UUID
+        let board: UUID
+        let card: UUID
+    }
+
+    /// What the window shows, or showed last.
+    static var opened: Opened? {
+        guard let projectID, let boardID, let cardID else { return nil }
+        return Opened(project: projectID, board: boardID, card: cardID)
+    }
+    private static weak var model: ProjectsViewModel?
 
     static func show(
         _ card: WorkCard, board: UUID, project: UUID, boards: WorkBoards,
-        store: WorkBoardStore?, model: ProjectsViewModel
+        store: WorkBoardStore?, model: ProjectsViewModel, takesKeyboard: Bool = true
     ) {
         let frame = current?.frame
         current?.close()
@@ -77,11 +92,15 @@ enum WorkCardWindow {
         model.openedCard = card.id
         current = panel
         projectID = project
-        panel.makeKeyAndOrderFront(nil)
+        boardID = board
+        cardID = card.id
+        self.model = model
+        if takesKeyboard { panel.makeKeyAndOrderFront(nil) } else { panel.orderFront(nil) }
         watchWindows()
         place()
     }
 
+    private static let tabBarHeight: CGFloat = 32
     private static var isWatching = false
 
     private static var mainWindow: NSWindow? {
@@ -121,6 +140,9 @@ enum WorkCardWindow {
             MainActor.assumeIsolated {
                 guard let panel = current, panel.isVisible, panel.attachedSheet == nil,
                       let window, window === mainWindow else { return }
+                // A project tab: the switch puts the task away and brings it back.
+                if model?.isOnScreen == true,
+                   event.locationInWindow.y >= window.frame.height - tabBarHeight { return }
                 panel.close()
             }
             return event

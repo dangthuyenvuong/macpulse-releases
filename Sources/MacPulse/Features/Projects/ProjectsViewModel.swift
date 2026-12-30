@@ -65,9 +65,32 @@ final class ProjectsViewModel {
     @ObservationIgnored private weak var responderBeforeQuickOpen: NSResponder?
     /// Files shown in each project since launch, the latest first.
     @ObservationIgnored private var recentFiles: [UUID: [String]] = [:]
-    var isScriptPanelVisible = true
+    /// Both are per project, so one project's choice is not the next one's.
+    var isScriptPanelVisible: Bool {
+        get { list.selectedID.map { !hiddenScriptPanels.contains($0) } ?? true }
+        set {
+            guard let id = list.selectedID else { return }
+            if newValue { hiddenScriptPanels.remove(id) } else { hiddenScriptPanels.insert(id) }
+        }
+    }
     /// The terminal was asked for while a table is open.
-    var prefersTerminal = false
+    var prefersTerminal: Bool {
+        get { list.selectedID.map { terminalPreferred.contains($0) } ?? false }
+        set {
+            guard let id = list.selectedID else { return }
+            if newValue { terminalPreferred.insert(id) } else { terminalPreferred.remove(id) }
+        }
+    }
+    private var hiddenScriptPanels: Set<UUID> = []
+    private var terminalPreferred: Set<UUID> = []
+    /// What a tab had open, to bring back when it is picked again.
+    @ObservationIgnored private var openCards: [UUID: WorkCardWindow.Opened] = [:]
+    @ObservationIgnored private var openDiffs: [UUID: GitDiffSelection] = [:]
+    /// Where editors and lists were, by file and by list.
+    @ObservationIgnored var editorPositions: [String: EditorPosition] = [:]
+    @ObservationIgnored var scrollOffsets: [String: CGFloat] = [:]
+    /// The search and folded parts of each project's chat lists.
+    var chatFilters: [String: ChatFilter] = [:]
     @ObservationIgnored private(set) lazy var scripts = ScriptModel(
         folder: store.fileURL.deletingLastPathComponent().appendingPathComponent("scripts")
     )
@@ -667,6 +690,7 @@ final class ProjectsViewModel {
         list.add(url)
         persist()
         refresh()
+        restoreTabState()
     }
 
     /// Projects ever opened, open tabs first.
@@ -681,6 +705,7 @@ final class ProjectsViewModel {
         if sidebarMode != .sourceControl { git.closeDiff() }
         persist()
         refresh()
+        restoreTabState()
     }
 
     func reorder(_ id: UUID, to index: Int) {
@@ -691,11 +716,35 @@ final class ProjectsViewModel {
         persist()
     }
 
+    /// Puts away what belongs to the tab being left.
     private func resetCurrentTabState() {
+        if let id = list.selectedID {
+            openDiffs[id] = git.selection
+            openCards[id] = openedCard == nil ? nil : WorkCardWindow.opened
+            if openedCard != nil { WorkCardWindow.current?.close() }
+        }
         closeQuickOpen(restoringFocus: false)
         edit = nil
         gitStatuses = [:]
         runConfigurations = [:]
+    }
+
+    /// Brings back what the tab now shown had open.
+    private func restoreTabState() {
+        guard let id = list.selectedID else { return }
+        if let diff = openDiffs.removeValue(forKey: id) { git.showDiff(diff.change, in: diff.root) }
+        guard let open = openCards.removeValue(forKey: id),
+              let project = list.known.first(where: { $0.id == open.project }),
+              let storage = try? Self.boardStore(project, projectsFile: store.fileURL),
+              let boards = (try? storage.load()) ?? nil,
+              let board = boards.boards.first(where: { $0.id == open.board }),
+              let card = board.cards.first(where: { $0.id == open.card })
+        else { return }
+        // Without the keyboard, so ⌘1 to ⌘9 can be pressed again.
+        WorkCardWindow.show(
+            card, board: board.id, project: project.id, boards: boards, store: storage, model: self,
+            takesKeyboard: false
+        )
     }
 
     /// Closes the tab. Its database connections and scripts stay for reopening.
@@ -712,9 +761,14 @@ final class ProjectsViewModel {
         sidebarModes[id] = nil
         folderCache[id] = nil
         pendingTerminals[id] = nil
+        openCards = openCards.filter { $0.key != id && $0.value.project != id }
+        openDiffs[id] = nil
+        hiddenScriptPanels.remove(id)
+        terminalPreferred.remove(id)
         edit = nil
         persist()
         refresh()
+        restoreTabState()
     }
 
     /// Drops a closed project along with what MacPulse saved for it.
@@ -802,21 +856,12 @@ final class ProjectsViewModel {
         list.title(of: chat)
     }
 
-    /// Kept here only: nothing is written to either app's files.
-    func renameChat(_ chat: ChatSession) {
-        let alert = NSAlert()
-        alert.messageText = "Đổi tên chat"
-        alert.informativeText = "Tên này chỉ dùng trong MacPulse; app \(chat.app.appName) vẫn giữ tên của nó."
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        field.stringValue = title(of: chat)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Đổi tên")
-        alert.addButton(withTitle: "Hủy")
-        if list.chatNames?[chat.id] != nil { alert.addButton(withTitle: "Dùng tên mặc định") }
-        alert.window.initialFirstResponder = field
-        let answer = alert.runModal()
-        guard answer != .alertSecondButtonReturn else { return }
-        list.setChatName(answer == .alertFirstButtonReturn ? field.stringValue : nil, id: chat.id)
+    /// Kept here only: nothing is written to either app's files. An empty name
+    /// goes back to the default one.
+    func renameChat(_ chat: ChatSession, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name != title(of: chat) else { return }
+        list.setChatName(name, id: chat.id)
         persist()
     }
 

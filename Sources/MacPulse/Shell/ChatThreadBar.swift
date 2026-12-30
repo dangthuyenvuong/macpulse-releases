@@ -189,11 +189,7 @@ struct ChatThreadBar: View {
                                 title: model.title(of: chat),
                                 icon: model.isChatDone(chat) ? "checkmark.circle" : chat.isPinned ? "pin.fill" : "bubble.left",
                                 isSelected: chat.id == currentID,
-                                onRename: {
-                                    // The alert would close the popover anyway.
-                                    isShowing = false
-                                    model.renameChat(chat)
-                                },
+                                onRename: { model.renameChat(chat, to: $0) },
                                 onTask: linked.map { found in {
                                     isShowing = false
                                     model.openTask(found.task, project: found.project)
@@ -253,15 +249,32 @@ private struct ChatThreadRow: View {
     let title: String
     let icon: String
     let isSelected: Bool
-    var onRename: (() -> Void)? = nil
+    var onRename: ((String) -> Void)? = nil
     /// Set when the chat is linked to a task.
     var onTask: (() -> Void)? = nil
     /// Set when the chat has no task yet and one can be made.
     var onCreateTask: (() -> Void)? = nil
     let action: () -> Void
     @State private var isHovered = false
+    @State private var isRenaming = false
 
     var body: some View {
+        if isRenaming {
+            HStack(spacing: 8) {
+                Color.clear.frame(width: 14)
+                InlineRenameField(name: title) { name in
+                    isRenaming = false
+                    if let name { onRename?(name) }
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
@@ -286,8 +299,8 @@ private struct ChatThreadRow: View {
         .buttonStyle(.plain)
         .overlay(alignment: .trailing) {
             HStack(spacing: 2) {
-                if isHovered, let onRename {
-                    IconButton(title: "Đổi tên", icon: "pencil", weight: .regular, side: 22, action: onRename)
+                if isHovered, onRename != nil {
+                    IconButton(title: "Đổi tên", icon: "pencil", weight: .regular, side: 22) { isRenaming = true }
                 }
                 if let onTask {
                     TaskLinkButton(isOnSelection: isSelected, action: onTask)

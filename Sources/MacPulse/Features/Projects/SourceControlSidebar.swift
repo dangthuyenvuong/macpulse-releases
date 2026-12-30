@@ -47,6 +47,7 @@ struct SourceControlSidebar: View {
                     ForEach(git.repositories, id: \.root) { section(for: $0) }
                 }
                 .padding(.bottom, 24)
+                .background(ScrollMemory(key: "git/\(project.id)", model: model))
             }
         } else if !git.isLoaded {
             ProgressView()

@@ -16,6 +16,7 @@ struct MarkdownEditorView: NSViewRepresentable {
     /// When set, the view is as tall as its text (at least this) and leaves
     /// scrolling to what holds it.
     var minHeight: CGFloat?
+    var memory: EditorMemory?
     let onChange: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
@@ -69,6 +70,8 @@ struct MarkdownEditorView: NSViewRepresentable {
         textView.string = text
         context.coordinator.known = text
         context.coordinator.restyle(textView)
+        context.coordinator.memory = memory
+        memory?.restore(scrollView)
         return scrollView
     }
 
@@ -96,6 +99,7 @@ struct MarkdownEditorView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        coordinator.memory?.keep(scrollView)
         coordinator.slash.close()
     }
 
@@ -105,6 +109,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         /// The text last handed to or taken from whoever holds this view.
         var known = ""
         let slash = SlashMenu()
+        var memory: EditorMemory?
         /// A slash was just typed, so the menu may open.
         private var slashTyped = false
 

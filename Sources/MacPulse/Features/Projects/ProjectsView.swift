@@ -404,7 +404,9 @@ struct ProjectsView: View {
             && !model.showsMarkdownSource(path)
             // Larger files would be slow to restyle on each key.
             && saved.utf16.count <= 200_000:
-            MarkdownEditorView(text: document?.edited ?? saved) { model.edit(path, text: $0) }
+            MarkdownEditorView(text: document?.edited ?? saved, memory: editorMemory(path)) {
+                model.edit(path, text: $0)
+            }
                 .id(path)
         case .text(let saved):
             let isEditable = saved.utf8.count <= ProjectFiles.maxEditableBytes
@@ -418,7 +420,8 @@ struct ProjectsView: View {
                 CodeTextView(
                     text: document?.edited ?? saved,
                     language: SyntaxLanguage.of(fileName: URL(fileURLWithPath: path).lastPathComponent),
-                    isEditable: isEditable
+                    isEditable: isEditable,
+                    memory: editorMemory(path)
                 ) { model.edit(path, text: $0) }
             }
             .id(path)
@@ -444,6 +447,10 @@ struct ProjectsView: View {
             ProgressView()
                 .controlSize(.small)
         }
+    }
+
+    private func editorMemory(_ path: String) -> EditorMemory {
+        EditorMemory(load: { model.editorPositions[path] }, save: { model.editorPositions[path] = $0 })
     }
 
     private static func fileSize(_ bytes: Int) -> String {

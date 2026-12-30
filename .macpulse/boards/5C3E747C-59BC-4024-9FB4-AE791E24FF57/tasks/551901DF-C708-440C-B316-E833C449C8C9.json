@@ -1,6 +1,6 @@
 {
   "assignee" : "",
-  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820319835.321988,
   "history" : [
     {
@@ -47,10 +47,16 @@
       "date" : 820320073.101102,
       "id" : "EF8E71B3-BFC1-4202-ACBB-621CBCA1B7E3",
       "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820321133.903125,
+      "id" : "4DFC643D-E861-4F82-BD99-839BE346EC05",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "551901DF-C708-440C-B316-E833C449C8C9",
   "notes" : "Hiện tại có thể tạo luồng chat từ todo và gắn button task trong luồng chat nhưng chưa có flow tạo task cho các luồng chat ngay trên chat AI, hãy thêm chức năng trên giúp ",
   "priority" : "normal",
+  "progress" : 100,
   "title" : "Thêm tạo task từ chat AI"
 }

@@ -511,7 +511,6 @@ extension ProjectsViewModel {
 
     /// Shows the worktree as a project tab, with its own files, git and terminals.
     func openWorktree(_ worktree: TaskWorktree, from project: UUID) {
-        WorkCardWindow.close(ifFor: project)
         add(URL(fileURLWithPath: worktree.path, isDirectory: true))
         NSApp.windows.first { $0.canBecomeMain && $0.isVisible }?.makeKeyAndOrderFront(nil)
     }
