@@ -62,7 +62,7 @@ public struct WorkBoardStore: Sendable, Equatable {
     /// What MacPulse itself keeps for a project, outside the project folder.
     public static func supportFiles(projectsFile: URL, project: UUID) -> [URL] {
         let support = projectsFile.deletingLastPathComponent().appendingPathComponent("boards")
-        return ["json", "json.migrated", "selected"].map {
+        return ["json", "json.migrated", "selected", "selected.deletions.json"].map {
             support.appendingPathComponent("\(project.uuidString).\($0)")
         }
     }
@@ -264,16 +264,16 @@ public struct WorkBoardStore: Sendable, Equatable {
         return index == nil && boards.isEmpty ? nil : boards
     }
 
+    /// What a linked board shows before its first sync. The same every time it is
+    /// read, as nothing may have been written yet.
+    private static func placeholderColumn(_ board: UUID) -> WorkBoard.Column {
+        WorkBoard.Column(id: SyncID.local("placeholder:\(board.uuidString)"), name: "Cần làm")
+    }
+
     private func readBoard(_ id: UUID) throws -> WorkBoard? {
         try refuseLink(boardFolder(id))
-        var found = try decode(BoardFile.self, from: boardFile(id))
-        // A linked board comes with a project as its link alone: the rest is on the server.
-        if found == nil, let link = try decode(BoardLink.self, from: linkFile(id)) {
-            var empty = WorkBoard(id: id, name: link.name)
-            empty.columns = [WorkBoard.Column("Cần làm")]
-            found = BoardFile(empty)
-        }
-        guard let file = found, file.id == id, let first = file.columns.first else { return nil }
+        guard let file = try decode(BoardFile.self, from: boardFile(id)),
+              file.id == id, let first = file.columns.first else { return nil }
         let active = try taskIDs(in: taskFolder(id))
         // A task in both folders was reopened elsewhere and pulled: the shared one wins.
         let archived = try taskIDs(in: archiveFolder(id)).subtracting(active)
@@ -304,10 +304,62 @@ public struct WorkBoardStore: Sendable, Equatable {
     // MARK: - space-erp
 
     private func linkFile(_ id: UUID) -> URL { boardFolder(id).appendingPathComponent("link.json") }
+    private func projectKeyFile(_ id: UUID) -> URL { boardFolder(id).appendingPathComponent("sync-project.json") }
+
+    public func syncProjectKey(board: UUID) -> String? {
+        guard (try? refuseLink(folder.deletingLastPathComponent())) != nil,
+              (try? refuseLink(folder)) != nil, (try? refuseLink(boardFolder(board))) != nil else { return nil }
+        return (try? decode(String.self, from: projectKeyFile(board))) ?? nil
+    }
+
+    public func setSyncProjectKey(_ key: String, board: UUID) throws {
+        for url in [folder.deletingLastPathComponent(), folder, boardFolder(board)] { try makeFolder(url) }
+        if syncProjectKey(board: board) != key {
+            try setIgnored(true, board: board, keepLegacyLink: false)
+            try encode(key, to: projectKeyFile(board))
+        }
+    }
+
+    private var boardDeletionsFile: URL { selectionFile.appendingPathExtension("deletions.json") }
+
+    public func boardDeletions() throws -> [UUID: String] {
+        try decode([UUID: String].self, from: boardDeletionsFile, limit: Self.legacyLimit) ?? [:]
+    }
+
+    public func recordBoardDeletion(_ id: UUID, key: String?) throws {
+        var pending = try boardDeletions()
+        pending[id] = key
+        if pending.isEmpty { try remove(boardDeletionsFile) }
+        else {
+            try FileManager.default.createDirectory(at: boardDeletionsFile.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try encode(pending, to: boardDeletionsFile)
+        }
+    }
+
     private func deletedFile(_ id: UUID) -> URL { boardFolder(id).appendingPathComponent("deleted.json") }
 
     private func stateFile(_ board: UUID) -> URL {
         selectionFile.deletingPathExtension().appendingPathExtension("sync-\(board.uuidString).json")
+    }
+
+    private func retiredLinkFile(_ id: UUID) -> URL {
+        boardFolder(id).appendingPathComponent(".legacy-erp")
+    }
+
+    public func isLegacyERPBoard(_ id: UUID) -> Bool {
+        link(board: id) != nil || FileManager.default.fileExists(atPath: retiredLinkFile(id).path)
+    }
+
+    /// Retires credentials but keeps local board data and its existing Git ignore rules.
+    public func retireERPLinks() throws {
+        for id in linkedBoards() {
+            let marker = retiredLinkFile(id)
+            if !FileManager.default.fileExists(atPath: marker.path) { try encode(true, to: marker) }
+            try remove(linkFile(id))
+            try remove(deletedFile(id))
+            try remove(stateFile(id))
+        }
     }
 
     /// Nil when the board is not linked.
@@ -330,8 +382,11 @@ public struct WorkBoardStore: Sendable, Equatable {
 
     public func syncState(board: UUID, link: BoardLink) -> SyncState {
         let state = (try? decode(SyncState.self, from: stateFile(board), limit: Self.legacyLimit)) ?? nil
-        guard let state, state.server == link.server, state.boardID == link.boardID else {
-            return SyncState(server: link.server, boardID: link.boardID)
+        guard let state, state.server == link.server, state.boardID == link.boardID,
+              state.projectKey == link.projectKey else {
+            var fresh = SyncState(server: link.server, boardID: link.boardID)
+            fresh.projectKey = link.projectKey
+            return fresh
         }
         return state
     }
@@ -369,6 +424,25 @@ public struct WorkBoardStore: Sendable, Equatable {
         try data.write(to: file, options: .atomic)
     }
 
+    public func addRemoteBoard(_ snapshot: SyncSnapshot, key: String) throws {
+        guard let id = UUID(uuidString: snapshot.board.id), !snapshot.columns.isEmpty else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try setSyncProjectKey(key, board: id)
+        var board = WorkBoard(id: id, name: snapshot.board.name)
+        board.instructions = snapshot.board.instructions
+        board.columns = snapshot.columns.map {
+            var column = WorkBoard.Column(id: SyncID.local($0.id), name: $0.title)
+            column.autoCompleteOnMove = $0.autoComplete
+            return column
+        }
+        _ = try update(fallback: WorkBoards(boards: [], selectedID: nil)) { data in
+            guard !data.boards.contains(where: { $0.id == id }) else { return }
+            data.boards.append(board)
+            if data.selectedID == nil { data.selectedID = id }
+        }
+    }
+
     /// Adds a board for a link just made, and keeps everything but the link out of git.
     public func addLinkedBoard(_ link: BoardLink, fallback: WorkBoards) throws -> WorkBoards {
         let id = SyncID.local(link.boardID)
@@ -383,7 +457,7 @@ public struct WorkBoardStore: Sendable, Equatable {
         let result = try update(fallback: fallback) { data in
             if !data.boards.contains(where: { $0.id == id }) {
                 var board = WorkBoard(id: id, name: link.name)
-                board.columns = [WorkBoard.Column("Cần làm")]
+                board.columns = [Self.placeholderColumn(id)]
                 board.instructions = WorkBoard.defaultInstructions
                 data.boards.append(board)
             }
@@ -402,7 +476,7 @@ public struct WorkBoardStore: Sendable, Equatable {
         try setIgnored(false, board: board)
     }
 
-    private func setIgnored(_ ignored: Bool, board: UUID) throws {
+    private func setIgnored(_ ignored: Bool, board: UUID, keepLegacyLink: Bool = true) throws {
         let file = folder.deletingLastPathComponent().appendingPathComponent(".gitignore")
         try refuseLink(file)
         let text = (try? String(contentsOf: file, encoding: .utf8)) ?? Self.ignoreText
@@ -410,7 +484,7 @@ public struct WorkBoardStore: Sendable, Equatable {
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         if lines.last == "" { lines.removeLast() }
         lines.removeAll { added.contains($0) }
-        if ignored { lines += added }
+        if ignored { lines += keepLegacyLink ? added : Array(added.prefix(1)) }
         try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: file, options: .atomic)
     }
 
@@ -466,7 +540,7 @@ public struct WorkBoardStore: Sendable, Equatable {
             let kept = Set(board.cards.map(\.id))
             let removed = cards.keys.filter { !kept.contains($0) }
             // Noted first: a task file that is only missing is brought back by sync.
-            if !removed.isEmpty, FileManager.default.fileExists(atPath: linkFile(board.id).path) {
+            if !removed.isEmpty, link(board: board.id) != nil || syncProjectKey(board: board.id) != nil {
                 try encode(deletedCards(board: board.id).union(removed).sorted { $0.uuidString < $1.uuidString },
                            to: deletedFile(board.id))
             }
@@ -484,6 +558,11 @@ public struct WorkBoardStore: Sendable, Equatable {
             for card in board.cards { try removeTask(card.id, board: board.id) }
             // Removing a board here unlinks it; its tasks stay on space-erp.
             try removeLink(board: board.id)
+            if syncProjectKey(board: board.id) != nil {
+                try setIgnored(false, board: board.id)
+                try remove(projectKeyFile(board.id))
+            }
+            try remove(retiredLinkFile(board.id))
             try remove(boardFile(board.id))
             let images = [false, true].map { imageFolder(board.id, archived: $0) }
             try refuseLink(archiveFolder(board.id))

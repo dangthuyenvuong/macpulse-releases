@@ -90,8 +90,7 @@ struct WorkBoardView: View {
     /// The card under the pointer, which shows its menu button.
     @State private var pointedCard: UUID?
 
-    /// The columns of a linked board are those of space-erp, edited there.
-    private var locked: Bool { model.boardSync.isLinked(board.id) }
+    /// The columns are edited on space-erp only, as its server is an older one.
 
     @discardableResult
     private func change(_ edit: (inout WorkBoard) -> Void) -> Bool {
@@ -196,7 +195,7 @@ struct WorkBoardView: View {
                             if active { hover = column.id } else if hover == column.id { hover = nil }
                         }
                     }
-                    if !locked { addColumnButton }
+                    addColumnButton
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
@@ -215,7 +214,7 @@ struct WorkBoardView: View {
         guard let value = values.first else { return false }
         if value.hasPrefix("column:") {
             guard let id = UUID(uuidString: String(value.dropFirst(7))) else { return false }
-            return !locked && change { $0.moveColumn(id, onto: column.id) }
+            return change { $0.moveColumn(id, onto: column.id) }
         }
         guard let id = UUID(uuidString: value), board.cards.contains(where: { $0.id == id }) else { return false }
         return change { $0.move(id, to: column.id, before: target) }
@@ -253,6 +252,8 @@ struct WorkBoardView: View {
                     isActive: settingsColumn == column.id
                 ) { settingsColumn = column.id }
                 .rotationEffect(.degrees(90))
+                // Outside the rotation: a popover anchored inside it opens off the icon.
+                .frame(width: 24, height: 24)
                 .popover(isPresented: Binding(
                     get: { settingsColumn == column.id },
                     set: { if !$0, settingsColumn == column.id { settingsColumn = nil } }
@@ -262,15 +263,12 @@ struct WorkBoardView: View {
             .padding(.trailing, 8)
             .frame(height: 40)
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { if !locked { ask(.column(column.id), current: column.name) } }
+            .onTapGesture(count: 2) { ask(.column(column.id), current: column.name) }
             .draggable("column:\(column.id.uuidString)") {
                 Text(column.name).font(.system(size: 13, weight: .semibold))
                     .padding(10)
                     .frame(width: BoardStyle.columnWidth, alignment: .leading)
                     .background(Theme.sidebarBackground, in: RoundedRectangle(cornerRadius: 10))
-            }
-            .overlay {
-                RightClickArea { settingsColumn = column.id }
             }
 
             if items.isEmpty {
@@ -318,7 +316,6 @@ struct WorkBoardView: View {
         WorkColumnSettings(
             column: column,
             canDelete: board.columns.count > 1,
-            locked: locked,
             edit: { body in edit(column.id, body) },
             onRename: {
                 settingsColumn = nil

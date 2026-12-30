@@ -35,8 +35,8 @@ enum WorkBoardRules {
     ## Bảng liên kết với space-erp
 
     Bảng có file `link.json` được đồng bộ với space-erp. Không đọc, không sửa và
-    không in `link.json` (trong đó có khóa bí mật). Cột chỉ sửa trên web: không
-    thêm, xóa hay đổi tên cột; thiếu cột cần dùng thì giữ task tại chỗ và báo
+    không in `link.json` (trong đó có khóa bí mật). Không tự
+    thêm, xóa hay đổi tên cột (thay đổi được đồng bộ lên space-erp); thiếu cột cần dùng thì giữ task tại chỗ và báo
     người dùng. Muốn xóa task thì hỏi người dùng xóa trong app.
 
     ## Làm task

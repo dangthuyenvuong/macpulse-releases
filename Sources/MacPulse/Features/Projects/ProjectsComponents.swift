@@ -18,25 +18,22 @@ struct ProjectTab: View {
         HStack(spacing: 2) {
             Button(action: onSelect) {
                 HStack(spacing: 6) {
-                    Image(systemName: project.isWorkspace ? "square.stack.fill" : "folder.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(isSelected ? Theme.iconBlue : Theme.tertiaryText)
+                    // The running-terminal count takes the icon's place.
+                    if runningCount > 0 {
+                        CountBadge(count: runningCount, color: .green)
+                            .help("\(runningCount) terminal đang chạy lệnh")
+                            .accessibilityLabel("\(runningCount) terminal đang chạy lệnh")
+                    } else {
+                        Image(systemName: project.isWorkspace ? "square.stack.fill" : "folder.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(isSelected ? Theme.iconBlue : Theme.tertiaryText)
+                            .frame(minWidth: 13)
+                    }
                     Text(project.name)
                         .font(.system(size: 12, weight: .medium))
                         .lineLimit(1)
                         .frame(maxWidth: 180)
                         .fixedSize(horizontal: true, vertical: false)
-                    if runningCount > 0 {
-                        Text("\(runningCount)")
-                            .font(.system(size: 8.5, weight: .bold).monospacedDigit())
-                            .foregroundStyle(Color.white)
-                            // A circle for one digit, a capsule for more.
-                            .padding(.horizontal, 3)
-                            .frame(minWidth: 13, minHeight: 13)
-                            .background(Color.green, in: Capsule())
-                            .help("\(runningCount) terminal đang chạy lệnh")
-                            .accessibilityLabel("\(runningCount) terminal đang chạy lệnh")
-                    }
                     if chats.waiting > 0 {
                         WaitingBadge(count: chats.waiting)
                             .help("\(chats.waiting) chat chờ trả lời")

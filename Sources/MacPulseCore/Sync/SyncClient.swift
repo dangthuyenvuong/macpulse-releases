@@ -2,7 +2,7 @@ import Foundation
 
 public enum SyncError: Error, Equatable, LocalizedError {
     case unreachable
-    /// The key was revoked, or no longer may edit the board.
+    /// The server refused access.
     case unauthorized
     case notFound
     case conflict
@@ -13,7 +13,7 @@ public enum SyncError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .unreachable: "Không kết nối được máy chủ"
-        case .unauthorized: "Khóa liên kết không còn hiệu lực"
+        case .unauthorized: "Máy chủ từ chối truy cập"
         case .notFound: "Không tìm thấy"
         case .conflict: "Vừa được sửa ở nơi khác"
         case .gone: "Đã bị xóa trên space-erp"
@@ -29,11 +29,16 @@ public protocol SyncServer: Sendable {
     func put(_ id: String, baseVersion: String?, fields: SyncFields) async throws -> SyncTask
     func delete(_ id: String, baseVersion: String) async throws
     func reorder(column: String, ids: [String]) async throws
+    /// Renames a column, or with `create` makes it when it is not there.
+    func putColumn(_ id: String, title: String, create: Bool) async throws
+    /// Refused with `conflict` while the column holds cards.
+    func deleteColumn(_ id: String) async throws
+    func orderColumns(_ ids: [String]) async throws
     func upload(_ name: String, data: Data) async throws
     func download(_ name: String) async throws -> Data
 }
 
-/// Stays on the server it was given: a redirect would carry the key elsewhere.
+/// Keeps sync requests on the configured server.
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -43,13 +48,59 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
 public struct SyncClient: SyncServer {
     private static let responseLimit = 32 * 1024 * 1024
-    private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }()
 
     public let link: BoardLink
+    private let observer: UUID?
 
-    public init(link: BoardLink) throws {
-        guard BoardLink.allows(link.server) else { throw SyncError.badServer }
+    public init(link: BoardLink, observer: UUID? = nil) throws {
+        guard BoardLink.allows(link.server), link.projectKey != nil else { throw SyncError.badServer }
         self.link = link
+        self.observer = observer
+    }
+
+    public enum Change: Sendable {
+        case ready
+        case board(UUID)
+    }
+
+    /// One SSE connection. Only complete, bounded events can trigger a refresh.
+    public func observeChanges(_ receive: @Sendable (Change) async -> Void) async throws {
+        var request = projectRequest("GET", "events")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await Self.session.bytes(for: request)
+        try Self.check(response, Data())
+        guard response.mimeType == "text/event-stream" else {
+            throw SyncError.rejected("Máy chủ không hỗ trợ đồng bộ trực tiếp")
+        }
+
+        var line: [UInt8] = []
+        var event: Change?
+        for try await byte in bytes {
+            guard line.count < 256 else { throw SyncError.rejected("Sự kiện quá lớn") }
+            if byte != 10 {
+                line.append(byte)
+                continue
+            }
+            if line.last == 13 { line.removeLast() }
+            if line.isEmpty {
+                if let event { await receive(event) }
+                event = nil
+            } else {
+                let field = String(decoding: line, as: UTF8.self)
+                if field == "data: ready" {
+                    event = .ready
+                } else if field.hasPrefix("data: "), let id = UUID(uuidString: String(field.dropFirst(6))) {
+                    event = .board(id)
+                }
+            }
+            line.removeAll(keepingCapacity: true)
+        }
     }
 
     private struct Envelope<T: Decodable>: Decodable {
@@ -61,10 +112,10 @@ public struct SyncClient: SyncServer {
         var error: Detail
     }
 
-    private static func url(_ server: URL, _ path: [String], query: [URLQueryItem] = []) -> URL {
+    private static func url(_ server: URL, _ path: [String], prefix: [String], query: [URLQueryItem] = []) -> URL {
         var url = server
         // An id from the server must stay one path component.
-        for part in ["api", "public", "v1", "sync"] + path {
+        for part in ["api", "public", "v1"] + prefix + path {
             url.appendPathComponent(part.replacingOccurrences(of: "/", with: "_"))
         }
         return query.isEmpty ? url : url.appending(queryItems: query)
@@ -109,9 +160,12 @@ public struct SyncClient: SyncServer {
     }
 
     private func request(_ method: String, _ path: [String], query: [URLQueryItem] = []) -> URLRequest {
-        var request = URLRequest(url: Self.url(link.server, path, query: query), timeoutInterval: 30)
+        let boardPath = path == ["board"] ? [] : path
+        let url = Self.url(link.server, ["boards", link.boardID] + boardPath,
+                           prefix: ["macpulse", "projects", link.projectKey ?? ""], query: query)
+        var request = URLRequest(url: url, timeoutInterval: 30)
         request.httpMethod = method
-        request.setValue("Bearer \(link.key)", forHTTPHeaderField: "Authorization")
+        request.setValue(observer?.uuidString.lowercased(), forHTTPHeaderField: "X-MacPulse-Observer")
         return request
     }
 
@@ -122,24 +176,42 @@ public struct SyncClient: SyncServer {
         return request
     }
 
-    /// Trades a code made on space-erp for a key to its board.
-    public static func exchange(code: String, server: URL, name: String) async throws -> BoardLink {
-        guard BoardLink.allows(server) else { throw SyncError.badServer }
-        var request = URLRequest(url: url(server, ["exchange"]), timeoutInterval: 30)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(["code": code, "name": name])
-        struct Answer: Decodable {
-            var key: String
-            var boardId: String
-            var boardName: String
-        }
-        let answer = try decode(Answer.self, try await send(request))
-        return BoardLink(server: server, key: answer.key, boardID: answer.boardId, name: answer.boardName)
+    private func projectRequest(_ method: String, _ resource: String = "boards") -> URLRequest {
+        var request = URLRequest(url: Self.url(link.server, [resource],
+                                              prefix: ["macpulse", "projects", link.projectKey ?? ""]), timeoutInterval: 30)
+        request.httpMethod = method
+        request.setValue(observer?.uuidString.lowercased(), forHTTPHeaderField: "X-MacPulse-Observer")
+        return request
     }
 
-    public func revoke() async throws {
-        _ = try await Self.send(request("DELETE", ["link"]))
+    public func boards() async throws -> [SyncSnapshot.Board] {
+        try Self.decode([SyncSnapshot.Board].self, try await Self.send(projectRequest("GET")))
+    }
+
+    public func createBoard(_ board: WorkBoard) async throws {
+        struct Body: Encodable {
+            var board: SyncSnapshot.Board
+            var columns: [SyncSnapshot.Column]
+        }
+        var request = projectRequest("POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Body(board: Self.metadata(board), columns: board.columns.map {
+            .init(id: $0.id.uuidString.lowercased(), title: $0.name, autoComplete: $0.finishesCards)
+        }))
+        _ = try await Self.send(request)
+    }
+
+    public static func metadata(_ board: WorkBoard) -> SyncSnapshot.Board {
+        .init(id: board.id.uuidString.lowercased(), name: board.name, instructions: board.instructions, deleted: false)
+    }
+
+    public func updateBoard(from before: SyncSnapshot.Board, to after: SyncSnapshot.Board) async throws {
+        struct Body: Encodable { var before, after: SyncSnapshot.Board }
+        _ = try await Self.send(request("PATCH", ["board"], json: Body(before: before, after: after)))
+    }
+
+    public func deleteBoard() async throws {
+        _ = try await Self.send(request("DELETE", ["board"]))
     }
 
     public func snapshot() async throws -> SyncSnapshot {
@@ -152,10 +224,11 @@ public struct SyncClient: SyncServer {
             var title, markdown, columnId, priority: String
             var progress: Int
             var archived: Bool
+            var checklist: [WorkCard.ChecklistItem]?
         }
         let body = Body(
             baseVersion: baseVersion, title: fields.title, markdown: fields.markdown, columnId: fields.columnId,
-            priority: fields.priority, progress: fields.progress, archived: fields.archived
+            priority: fields.priority, progress: fields.progress, archived: fields.archived, checklist: fields.checklist
         )
         return try Self.decode(SyncTask.self, try await Self.send(request("PUT", ["tasks", id], json: body)))
     }
@@ -169,6 +242,22 @@ public struct SyncClient: SyncServer {
         _ = try await Self.send(request("PUT", ["columns", column, "order"], json: ["ids": ids]))
     }
 
+    public func putColumn(_ id: String, title: String, create: Bool) async throws {
+        struct Body: Encodable {
+            var title: String
+            var create: Bool
+        }
+        _ = try await Self.send(request("PUT", ["columns", id], json: Body(title: title, create: create)))
+    }
+
+    public func deleteColumn(_ id: String) async throws {
+        _ = try await Self.send(request("DELETE", ["columns", id]))
+    }
+
+    public func orderColumns(_ ids: [String]) async throws {
+        _ = try await Self.send(request("PUT", ["columns", "order"], json: ["ids": ids]))
+    }
+
     public func upload(_ name: String, data: Data) async throws {
         var request = request("PUT", ["images", name])
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
@@ -180,18 +269,4 @@ public struct SyncClient: SyncServer {
         try await Self.send(request("GET", ["images", name]))
     }
 
-    /// Calls `changed` each time the board may have changed, until the connection ends.
-    public func listen(changed: @Sendable () async -> Void) async throws {
-        var request = request("GET", ["events"])
-        // The server writes at least every 25 seconds.
-        request.timeoutInterval = 70
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        let (bytes, response) = try await Self.session.bytes(for: request)
-        try Self.check(response, Data())
-        // Whatever changed while there was no connection.
-        await changed()
-        for try await line in bytes.lines where line.hasPrefix("event:") {
-            await changed()
-        }
-    }
 }

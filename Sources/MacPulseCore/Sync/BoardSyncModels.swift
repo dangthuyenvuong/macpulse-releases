@@ -8,6 +8,7 @@ import Foundation
 public struct BoardLink: Codable, Equatable, Sendable {
     public var server: URL
     public var key: String
+    public var projectKey: String?
     /// The board's id on the server.
     public var boardID: String
     public var name: String
@@ -19,6 +20,11 @@ public struct BoardLink: Codable, Equatable, Sendable {
         self.key = key
         self.boardID = boardID
         self.name = name
+    }
+
+    public init(server: URL = Self.defaultServer, projectKey: String, board: UUID) {
+        self.init(server: server, key: "", boardID: board.uuidString.lowercased(), name: "")
+        self.projectKey = projectKey
     }
 
     /// The key is only sent encrypted, or to this computer.
@@ -62,14 +68,16 @@ public struct SyncFields: Codable, Equatable, Sendable {
     public var priority: String
     public var progress: Int
     public var archived: Bool
+    public var checklist: [WorkCard.ChecklistItem]?
 
-    public init(title: String, markdown: String, columnId: String, priority: String, progress: Int, archived: Bool) {
+    public init(title: String, markdown: String, columnId: String, priority: String, progress: Int, archived: Bool, checklist: [WorkCard.ChecklistItem]? = nil) {
         self.title = title
         self.markdown = markdown
         self.columnId = columnId
         self.priority = priority
         self.progress = progress
         self.archived = archived
+        self.checklist = checklist
     }
 }
 
@@ -81,6 +89,7 @@ public struct SyncTask: Codable, Equatable, Sendable {
     public var priority: String
     public var progress: Int
     public var archived: Bool
+    public var checklist: [WorkCard.ChecklistItem]?
     public var version: String
 
     public init(id: String, fields: SyncFields, version: String) {
@@ -91,24 +100,29 @@ public struct SyncTask: Codable, Equatable, Sendable {
         priority = fields.priority
         progress = fields.progress
         archived = fields.archived
+        checklist = fields.checklist
         self.version = version
     }
 
     public var fields: SyncFields {
         SyncFields(
             title: title, markdown: markdown, columnId: columnId,
-            priority: priority, progress: progress, archived: archived
+            priority: priority, progress: progress, archived: archived, checklist: checklist
         )
     }
 }
 
 public struct SyncSnapshot: Codable, Sendable {
-    public struct Board: Codable, Sendable {
+    public struct Board: Codable, Equatable, Sendable {
         public var id: String
         public var name: String
-        public init(id: String, name: String) {
+        public var instructions: String?
+        public var deleted: Bool?
+        public init(id: String, name: String, instructions: String? = nil, deleted: Bool? = nil) {
             self.id = id
             self.name = name
+            self.instructions = instructions
+            self.deleted = deleted
         }
     }
 
@@ -126,11 +140,14 @@ public struct SyncSnapshot: Codable, Sendable {
     public var board: Board
     public var columns: [Column]
     public var tasks: [SyncTask]
+    /// The server takes column changes. Older ones leave this out.
+    public var editableColumns: Bool?
 
-    public init(board: Board, columns: [Column], tasks: [SyncTask]) {
+    public init(board: Board, columns: [Column], tasks: [SyncTask], editableColumns: Bool? = nil) {
         self.board = board
         self.columns = columns
         self.tasks = tasks
+        self.editableColumns = editableColumns
     }
 }
 
@@ -150,8 +167,18 @@ public struct SyncState: Codable, Equatable, Sendable {
         }
     }
 
+    public struct Column: Codable, Equatable, Sendable {
+        public var id: String
+        public var title: String
+    }
+
     public var server: URL
     public var boardID: String
+    public var projectKey: String?
+    public var metadata: SyncSnapshot.Board?
+    /// The server's columns in order. Nil until agreed, and for a server whose
+    /// columns are edited on the web only.
+    public var columns: [Column]?
     /// By the card's local id.
     public var cards: [String: Card] = [:]
     /// Server task ids in order, by server column id.
