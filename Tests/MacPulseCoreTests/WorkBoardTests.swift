@@ -391,3 +391,33 @@ struct MarkdownShortcutTests {
         #expect(merged.title == "typing " && merged.columnID == new.columnID)
     }
 }
+
+@Test func featuresNameATaskUntilTheLastIsTakenOff() {
+    var card = WorkCard(columnID: UUID())
+    card.title = "Của tôi"
+    card.setFeatures(["Một."])
+    #expect(card.title == "Một")
+    card.setFeatures(["Một.", "Hai"])
+    #expect(card.title == "Một; Hai")
+    card.renameFeature("Hai", to: "Ba.")
+    #expect(card.title == "Một; Ba")
+    card.setFeatures([])
+    #expect(card.title == "Của tôi")
+    #expect(card.features == nil && card.ownTitle == nil)
+
+    // Nothing typed: back to nothing.
+    var blank = WorkCard(columnID: UUID())
+    blank.setFeatures(["Một"])
+    blank.setFeatures([])
+    #expect(blank.title.isEmpty && blank.isBlank)
+}
+
+@Test func aTitleTypedOverTheFeaturesIsTheOneToGoBackTo() {
+    var card = WorkCard(columnID: UUID())
+    card.setFeatures(["Một"])
+    card.title = "Sửa tay"
+    card.setFeatures(["Một", "Hai"])
+    #expect(card.title == "Một; Hai")
+    card.setFeatures([])
+    #expect(card.title == "Sửa tay")
+}

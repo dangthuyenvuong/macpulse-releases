@@ -108,8 +108,7 @@ extension ProjectsViewModel {
         updateBoards { boards in
             for board in boards.boards.indices {
                 for card in boards.boards[board].cards.indices {
-                    boards.boards[board].cards[card].features = boards.boards[board].cards[card].features?
-                        .map { $0 == old ? new : $0 }
+                    boards.boards[board].cards[card].renameFeature(old, to: new)
                 }
             }
         }

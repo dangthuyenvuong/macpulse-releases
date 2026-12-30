@@ -50,6 +50,8 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
     public var trackedSeconds: Int?
     /// The lines of `.macpulse/plan/tinh-nang.md` this task works on.
     public var features: [String]?
+    /// The title as it was typed, while the features name the task.
+    public var ownTitle: String?
 
     public init(columnID: UUID) {
         self.init(id: UUID(), columnID: columnID)
@@ -59,6 +61,34 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
         self.id = id
         self.columnID = columnID
         created = Date()
+    }
+
+    /// A task is named after its features while it has any, and gets the title
+    /// typed for it back when the last one is taken off.
+    public mutating func setFeatures(_ next: [String]) {
+        // A title the features did not make was typed: it is the one to go back to.
+        let named = features.map(Self.title(naming:)) ?? ownTitle ?? ""
+        if title != named { ownTitle = title }
+        features = next.isEmpty ? nil : next
+        title = next.isEmpty ? ownTitle ?? "" : Self.title(naming: next)
+        if next.isEmpty { ownTitle = nil }
+    }
+
+    /// A reworded feature, in the list and in a title made of it.
+    public mutating func renameFeature(_ old: String, to new: String) {
+        guard let current = features, current.contains(old) else { return }
+        let next = current.map { $0 == old ? new : $0 }
+        if title == Self.title(naming: current) { title = Self.title(naming: next) }
+        features = next
+    }
+
+    static func title(naming features: [String]) -> String {
+        features.map { feature in
+            var name = feature.trimmingCharacters(in: .whitespacesAndNewlines)
+            while name.hasSuffix(".") { name.removeLast() }
+            return name
+        }
+        .joined(separator: "; ")
     }
 
     /// The sub-tasks and the to-dos written in the description, together.
@@ -109,6 +139,7 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
         card.assignee = assignee
         card.priority = priority
         card.features = features
+        card.ownTitle = ownTitle
         card.checklist = checklist?.map { ChecklistItem($0.text) }
         return card
     }
@@ -122,7 +153,7 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
         }
         take(\.columnID); take(\.title); take(\.notes); take(\.assignee); take(\.priority)
         take(\.start); take(\.due); take(\.progress); take(\.checklist); take(\.pinned)
-        take(\.archived); take(\.comments); take(\.timerStarted); take(\.trackedSeconds); take(\.features)
+        take(\.archived); take(\.comments); take(\.timerStarted); take(\.trackedSeconds); take(\.features); take(\.ownTitle)
         card.history = new.history
         return card
     }

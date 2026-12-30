@@ -18,8 +18,6 @@
 
 ## Muốn thêm
 
-- Xem thay đổi của một task ngay từ task.
-- README và hướng dẫn lần đầu dùng.
 - Màn hình Cài đặt chung.
 - Gắn task với giai đoạn trong lộ trình.
 - Cleanup thật (hiện chỉ là giao diện mẫu với dữ liệu giả).
@@ -28,3 +26,5 @@
 - Database khác ngoài PostgreSQL.
 - Theo dõi PR và CI trên task.
 - Thông báo macOS khi AI làm xong hoặc đang chờ trả lời.
+- Xem thay đổi của một task ngay từ task.
+- README và hướng dẫn lần đầu dùng.

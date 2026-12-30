@@ -15,6 +15,7 @@ struct WorkCardEditor: View {
 
     @State private var card: WorkCard
     @State private var discarded = false
+    @State private var openedNew: Bool
     @State private var showingProgress = false
     @State private var deleting = false
     @State private var saveFailed = false
@@ -25,6 +26,7 @@ struct WorkCardEditor: View {
     init(card: WorkCard, board: WorkBoard, model: ProjectsViewModel, projectID: UUID, blocks: MarkdownBlockSupport?,
          change: @escaping ((inout WorkBoard) -> Void) -> Bool, close: @escaping () -> Void) {
         _card = State(initialValue: card)
+        _openedNew = State(initialValue: !board.cards.contains { $0.id == card.id })
         self.board = board
         self.model = model
         self.projectID = projectID
@@ -132,8 +134,10 @@ struct WorkCardEditor: View {
         if let old = stored {
             // The history is the board's, not the dialog's.
             next.history = old.history
-            // A title is never cleared by accident.
-            if next.title.isEmpty { next.title = old.title }
+            // A title is never cleared by accident; taking off the last feature
+            // of a task it named does mean to.
+            let unnamed = old.features != nil && next.features == nil
+            if next.title.isEmpty, !unnamed { next.title = old.title }
             guard next != old else { return }
         } else if next.isBlank {
             return
@@ -158,6 +162,11 @@ struct WorkCardEditor: View {
     private func closing() {
         save()
         guard !saveFailed else { return }
+        // A new task saved for a feature that was then taken off holds nothing.
+        if openedNew, card.isBlank, card.features == nil, stored?.isBlank == true {
+            let id = card.id
+            if change({ $0.cards.removeAll { $0.id == id } }) { discarded = true }
+        }
         blocks?.discardUnused(NSPasteboard.general.string(forType: .string) ?? "")
     }
 
@@ -299,10 +308,14 @@ struct WorkCardEditor: View {
                 }
                 .labelsHidden().fixedSize()
             }
-            FeatureRow(model: model, projectID: projectID, features: $card.features) { feature in
-                // A new task for a feature is named after it until told otherwise.
-                if stored == nil, card.title.isEmpty { card.title = feature }
-            } row: { content in
+            FeatureRow(model: model, projectID: projectID, features: Binding(
+                get: { card.features },
+                set: { features in
+                    // A field being edited would not show the new title.
+                    titleFocused = false
+                    card.setFeatures(features ?? [])
+                }
+            )) { content in
                 row("Tính năng", "sparkles") { content }
             }
         }

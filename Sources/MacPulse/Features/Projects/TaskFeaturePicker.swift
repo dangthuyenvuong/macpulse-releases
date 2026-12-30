@@ -6,14 +6,10 @@ struct FeatureRow<Row: View>: View {
     let model: ProjectsViewModel
     let projectID: UUID
     @Binding var features: [String]?
-    let picked: (String) -> Void
     /// Lays the control out as the other properties of the task are.
     @ViewBuilder let row: (AnyView) -> Row
 
     @State private var choosing = false
-    @State private var open: [String] = []
-    @State private var name = ""
-    @State private var failure: String?
 
     private var chosen: [String] { features ?? [] }
 
@@ -23,9 +19,6 @@ struct FeatureRow<Row: View>: View {
 
     private var button: some View {
         Button {
-            open = model.openFeatures(of: projectID) ?? []
-            name = ""
-            failure = nil
             choosing = true
         } label: {
             VStack(alignment: .leading, spacing: 3) {
@@ -42,10 +35,26 @@ struct FeatureRow<Row: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $choosing, arrowEdge: .bottom) { list }
+        .popover(isPresented: $choosing, arrowEdge: .bottom) {
+            FeatureChoices(model: model, projectID: projectID, features: $features)
+        }
     }
+}
 
-    private var list: some View {
+/// The content of the popover. It reads the plan itself: state of the row that
+/// only the popover read would still hold its old value when first shown.
+private struct FeatureChoices: View {
+    let model: ProjectsViewModel
+    let projectID: UUID
+    @Binding var features: [String]?
+
+    @State private var open: [String] = []
+    @State private var name = ""
+    @State private var failure: String?
+
+    private var chosen: [String] { features ?? [] }
+
+    var body: some View {
         // One no longer open (finished or reworded) stays listed, to take it off.
         let items = chosen.filter { !open.contains($0) } + open
         return VStack(alignment: .leading, spacing: 6) {
@@ -77,6 +86,7 @@ struct FeatureRow<Row: View>: View {
         .font(.system(size: 13))
         .padding(8)
         .frame(width: 380)
+        .onAppear { open = model.openFeatures(of: projectID) ?? [] }
     }
 
     private func toggle(_ item: String) {
@@ -85,7 +95,6 @@ struct FeatureRow<Row: View>: View {
             next.remove(at: index)
         } else {
             next.append(item)
-            picked(item)
         }
         features = next.isEmpty ? nil : next
     }
