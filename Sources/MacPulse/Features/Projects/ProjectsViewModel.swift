@@ -65,9 +65,32 @@ final class ProjectsViewModel {
     @ObservationIgnored private weak var responderBeforeQuickOpen: NSResponder?
     /// Files shown in each project since launch, the latest first.
     @ObservationIgnored private var recentFiles: [UUID: [String]] = [:]
-    var isScriptPanelVisible = true
+    /// Both are per project, so one project's choice is not the next one's.
+    var isScriptPanelVisible: Bool {
+        get { list.selectedID.map { !hiddenScriptPanels.contains($0) } ?? true }
+        set {
+            guard let id = list.selectedID else { return }
+            if newValue { hiddenScriptPanels.remove(id) } else { hiddenScriptPanels.insert(id) }
+        }
+    }
     /// The terminal was asked for while a table is open.
-    var prefersTerminal = false
+    var prefersTerminal: Bool {
+        get { list.selectedID.map { terminalPreferred.contains($0) } ?? false }
+        set {
+            guard let id = list.selectedID else { return }
+            if newValue { terminalPreferred.insert(id) } else { terminalPreferred.remove(id) }
+        }
+    }
+    private var hiddenScriptPanels: Set<UUID> = []
+    private var terminalPreferred: Set<UUID> = []
+    /// What a tab had open, to bring back when it is picked again.
+    @ObservationIgnored private var openCards: [UUID: WorkCardWindow.Opened] = [:]
+    @ObservationIgnored private var openDiffs: [UUID: GitDiffSelection] = [:]
+    /// Where editors and lists were, by file and by list.
+    @ObservationIgnored var editorPositions: [String: EditorPosition] = [:]
+    @ObservationIgnored var scrollOffsets: [String: CGFloat] = [:]
+    /// The search and folded parts of each project's chat lists.
+    var chatFilters: [String: ChatFilter] = [:]
     @ObservationIgnored private(set) lazy var scripts = ScriptModel(
         folder: store.fileURL.deletingLastPathComponent().appendingPathComponent("scripts")
     )
@@ -77,11 +100,20 @@ final class ProjectsViewModel {
     ))
     /// Which view the left column shows; each project keeps its own.
     private(set) var workBoards: WorkBoards?
+    var planDocuments: [PlanDocuments.Document] = []
+    /// The plan document each project shows in place of its board.
+    var openPlanDocuments: [UUID: String] = [:]
     let boardSync = BoardSyncModel()
     /// The chats of each project's tasks, as far as they have been read.
     var taskLinks: [UUID: TaskLinks] = [:]
     /// Tasks whose worktree is being made or merged.
     var busyTasks: Set<UUID> = []
+    /// Chats a task is being made of.
+    @ObservationIgnored var makingTaskOfChats: Set<String> = []
+    /// Why the last background run of a task did not start.
+    var backgroundProblems: [UUID: BackgroundProblem] = [:]
+    /// The sign-in of the `claude` command, started from a task.
+    let claudeLogin = ClaudeLogin()
     private var loadedBoardsID: UUID?
     /// Whether the boards shown are in the project's .macpulse folder.
     @ObservationIgnored private var boardsAreSaved = false
@@ -117,8 +149,10 @@ final class ProjectsViewModel {
         if loadedBoardsID != id {
             loadedBoardsID = nil
             workBoards = nil
+            planDocuments = []
             boardsError = nil
         }
+        reloadPlan(project)
         let file = store.fileURL
         let result = await Task.detached(priority: .userInitiated) {
             Result { try Self.boardStore(project, projectsFile: file).load() }
@@ -131,6 +165,7 @@ final class ProjectsViewModel {
     /// Picks up changes made outside, such as by git.
     private func reloadBoards(_ project: DevProject) {
         guard loadedBoardsID == project.id else { return }
+        reloadPlan(project)
         let before = workBoards?.boards ?? []
         show(Result { try Self.boardStore(project, projectsFile: store.fileURL).load() }, of: project.id)
         boardSync.poke(project: project.id, boards: changedBoards(from: before, to: workBoards?.boards ?? []))
@@ -184,12 +219,18 @@ final class ProjectsViewModel {
         guard let project = list.known.first(where: { $0.id == id }) else { return nil }
         do {
             var changed = Set<UUID>()
+            var deleted: Set<UUID> = []
             let result = try Self.boardStore(project, projectsFile: store.fileURL)
                 .update(fallback: loadedBoards(of: id) ?? fallback) { boards in
                     let before = boards.boards
                     change(&boards)
                     changed = changedBoards(from: before, to: boards.boards)
+                    deleted = Set(before.flatMap(\.cards).map(\.id)).subtracting(boards.boards.flatMap(\.cards).map(\.id))
                 }
+            // The chats of a deleted task are free to be given another.
+            if deleted.contains(where: { !links(of: id).chats(of: $0).isEmpty }) {
+                changeLinks(of: id) { links in deleted.forEach { links.forget($0) } }
+            }
             if loadedBoardsID == id {
                 workBoards = result.boards
                 boardsAreSaved = result.isSaved
@@ -684,6 +725,7 @@ final class ProjectsViewModel {
         list.add(url)
         persist()
         refresh()
+        restoreTabState()
     }
 
     /// Projects ever opened, open tabs first.
@@ -698,6 +740,7 @@ final class ProjectsViewModel {
         if sidebarMode != .sourceControl { git.closeDiff() }
         persist()
         refresh()
+        restoreTabState()
     }
 
     func reorder(_ id: UUID, to index: Int) {
@@ -708,11 +751,35 @@ final class ProjectsViewModel {
         persist()
     }
 
+    /// Puts away what belongs to the tab being left.
     private func resetCurrentTabState() {
+        if let id = list.selectedID {
+            openDiffs[id] = git.selection
+            openCards[id] = openedCard == nil ? nil : WorkCardWindow.opened
+            if openedCard != nil { WorkCardWindow.current?.close() }
+        }
         closeQuickOpen(restoringFocus: false)
         edit = nil
         gitStatuses = [:]
         runConfigurations = [:]
+    }
+
+    /// Brings back what the tab now shown had open.
+    private func restoreTabState() {
+        guard let id = list.selectedID else { return }
+        if let diff = openDiffs.removeValue(forKey: id) { git.showDiff(diff.change, in: diff.root) }
+        guard let open = openCards.removeValue(forKey: id),
+              let project = list.known.first(where: { $0.id == open.project }),
+              let storage = try? Self.boardStore(project, projectsFile: store.fileURL),
+              let boards = (try? storage.load()) ?? nil,
+              let board = boards.boards.first(where: { $0.id == open.board }),
+              let card = board.cards.first(where: { $0.id == open.card })
+        else { return }
+        // Without the keyboard, so ⌘1 to ⌘9 can be pressed again.
+        WorkCardWindow.show(
+            card, board: board.id, project: project.id, boards: boards, store: storage, model: self,
+            takesKeyboard: false
+        )
     }
 
     /// Closes the tab. Its database connections and scripts stay for reopening.
@@ -730,9 +797,14 @@ final class ProjectsViewModel {
         sidebarModes[id] = nil
         folderCache[id] = nil
         pendingTerminals[id] = nil
+        openCards = openCards.filter { $0.key != id && $0.value.project != id }
+        openDiffs[id] = nil
+        hiddenScriptPanels.remove(id)
+        terminalPreferred.remove(id)
         edit = nil
         persist()
         refresh()
+        restoreTabState()
     }
 
     /// Drops a closed project along with what MacPulse saved for it.
@@ -816,6 +888,28 @@ final class ProjectsViewModel {
         persist()
     }
 
+    func title(of chat: ChatSession) -> String {
+        list.title(of: chat)
+    }
+
+    /// Kept here only: nothing is written to either app's files. An empty name
+    /// goes back to the default one.
+    func renameChat(_ chat: ChatSession, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name != title(of: chat) else { return }
+        list.setChatName(name, id: chat.id)
+        persist()
+    }
+
+    /// Names the chats of tasks just handed over after those tasks.
+    func nameTaskChats(_ chats: [String: UUID], cards: [WorkCard]) {
+        for (chat, task) in chats {
+            guard let card = cards.first(where: { $0.id == task }) else { continue }
+            list.setTaskChatName(card.title, id: chat)
+        }
+        persist()
+    }
+
     func isChatDone(_ chat: ChatSession) -> Bool {
         list.isChatDone(chat.id, lastActivity: chat.lastActivity)
     }
@@ -890,6 +984,14 @@ final class ProjectsViewModel {
     /// app, the chat opens in a terminal.
     func showInApp(_ chat: ChatSession, in project: DevProject) {
         markChatSeen(chat.id, app: chat.app)
+        guard chat.app == .claude else { return present(chat, in: project) }
+        Task {
+            guard await releaseBackgroundChat(chat.id) else { return }
+            present(chat, in: project)
+        }
+    }
+
+    private func present(_ chat: ChatSession, in project: DevProject) {
         guard let url = chat.desktopURL, open(url, in: chat.app) else { return openInTerminal(chat, in: project) }
         if docksChat { ClaudeDock.shared.placeWhenReady() }
     }
@@ -926,7 +1028,7 @@ final class ProjectsViewModel {
         }
         // Two programs writing one chat would tangle it.
         if existing == nil, chat.lastActivity.timeIntervalSinceNow > -60,
-           !TerminalConfirmation.resumeActiveChat(chat.title) {
+           !TerminalConfirmation.resumeActiveChat(title(of: chat)) {
             return
         }
         if let existing { closeTerminal(existing.id, in: project.id) }
@@ -934,7 +1036,7 @@ final class ProjectsViewModel {
         guard let session = terminals(for: project.id).active else { return }
         session.claudeSessionID = chat.id
         session.claudeStartedAt = Date()
-        session.rename(chat.title)
+        session.rename(title(of: chat))
         session.type("\(command(chat.app)) \(chat.app == .claude ? "--resume" : "resume") \(chat.id)")
     }
 
@@ -1336,7 +1438,8 @@ final class ProjectsViewModel {
                 // Without its record the command still runs, it just is not reported.
                 do {
                     try buttonRuns.began(ButtonRun(
-                        terminalID: terminalID, projectID: project.id, itemID: itemID, title: button.title
+                        terminalID: terminalID, projectID: project.id, itemID: itemID, title: button.title,
+                        closesTerminal: button.closesTerminal
                     ))
                 } catch {
                     return script
@@ -1356,11 +1459,12 @@ final class ProjectsViewModel {
 
     private func checkButtonRuns() {
         guard !buttonRuns.running.isEmpty else { return }
-        buttonRuns.check { run in
+        let closing = buttonRuns.check { run in
             guard let session = terminals(for: run.projectID).sessions.first(where: { $0.id == run.terminalID })
             else { return .gone }
             return session.isExited || session.isAwaitingClose ? .idle : .busy
         }
+        closing.forEach { closeTerminal($0.terminalID, in: $0.projectID) }
     }
 
     private func loadConfigurations(_ root: String, in project: DevProject) -> RunConfigurations {

@@ -53,10 +53,12 @@ public struct ChatSession: Identifiable, Hashable, Sendable {
     /// What the desktop app says, which a pin made elsewhere may differ from.
     public let isPinnedInApp: Bool
     public let isArchived: Bool
+    /// The user named it in the app, rather than the app itself.
+    public let isNamedByUser: Bool
 
     public init(
         app: ChatApp = .claude, id: String, title: String, directory: String, lastActivity: Date,
-        isPinned: Bool, isPinnedInApp: Bool? = nil, isArchived: Bool
+        isPinned: Bool, isPinnedInApp: Bool? = nil, isArchived: Bool, isNamedByUser: Bool = false
     ) {
         self.app = app
         self.id = id
@@ -66,6 +68,7 @@ public struct ChatSession: Identifiable, Hashable, Sendable {
         self.isPinned = isPinned
         self.isPinnedInApp = isPinnedInApp ?? isPinned
         self.isArchived = isArchived
+        self.isNamedByUser = isNamedByUser
     }
 
     /// The link is the app's own.
@@ -84,6 +87,25 @@ public protocol ChatCatalog: Sendable {
     func activity() async -> [ChatActivity]
     /// The task named in the first message of each recently used chat that has one.
     func taskChats() async -> [String: UUID]
+    /// What the user first wrote in a chat, for a task made of it.
+    func firstMessage(of id: String) async -> String?
     /// The chat the desktop app showed last, and when it was brought up.
     func focusedSession() async -> (id: String, date: Date)?
+}
+
+/// A first message as the user would know it, without what the apps add.
+enum FirstMessage {
+    static let maxLength = 20_000
+    private static let added = ["<system-reminder>", "<command-", "<local-command", "<ide_", "[Request interrupted"]
+
+    static func text(of parts: [String]) -> String? {
+        let typed = parts
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { part in !added.contains(where: part.hasPrefix) }
+            .joined(separator: "\n\n")
+            // Pasted text is the user's; only the tags around it are not.
+            .replacing(/<\/?pasted_content[^>\n]*>/, with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? nil : String(typed.prefix(maxLength))
+    }
 }

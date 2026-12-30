@@ -33,7 +33,7 @@ struct ChatThreadBar: View {
     }
 
     private var title: String {
-        if let currentID { return sessions.first { $0.id == currentID }?.title ?? "Chọn chat" }
+        if let currentID { return sessions.first { $0.id == currentID }.map(model.title) ?? "Chọn chat" }
         return pick == nil ? "Chọn chat" : "Chat mới"
     }
 
@@ -73,6 +73,14 @@ struct ChatThreadBar: View {
             // A popover is a window of its own, so the hole below does not cut it.
             .popover(isPresented: $isShowing, arrowEdge: .bottom) { list }
 
+            if let chat = sessions.first(where: { $0.id == currentID }) {
+                if let linked = model.linkedTask(of: chat) {
+                    TaskLinkButton(isOnSelection: true) { model.openTask(linked.task, project: linked.project) }
+                } else if let project = taskProject {
+                    TaskLinkButton(isOnSelection: false, creates: true) { model.createTask(from: chat, in: project) }
+                }
+            }
+
             Button(action: newChat) {
                 HStack(spacing: 4) {
                     Image(systemName: "plus")
@@ -105,6 +113,7 @@ struct ChatThreadBar: View {
             if ProcessInfo.processInfo.environment["MACPULSE_CHAT_BUBBLE_THREADS"] != nil { isShowing = true }
             #endif
         }
+        .task { model.loadTaskLinks() }
         .task(id: folder) {
             sessions = folder.flatMap { model.cachedChats(app, of: $0) } ?? []
             while !Task.isCancelled {
@@ -124,12 +133,16 @@ struct ChatThreadBar: View {
         }
     }
 
+    private var taskProject: DevProject? {
+        folder.flatMap { model.taskProject(forChatsIn: $0, app: app) }
+    }
+
     // MARK: - The list
 
     /// Chats still open come before the ones marked done.
     private var shown: [ChatSession] {
         let listed = sessions.filter {
-            !$0.isArchived && (search.isEmpty || $0.title.localizedStandardContains(search))
+            !$0.isArchived && (search.isEmpty || model.title(of: $0).localizedStandardContains(search))
         }
         return listed.filter { !model.isChatDone($0) } + listed.filter { model.isChatDone($0) }
     }
@@ -169,11 +182,22 @@ struct ChatThreadBar: View {
                             .help(entry.path)
                         }
                     } else {
+                        let project = taskProject
                         ForEach(shown) { chat in
+                            let linked = model.linkedTask(of: chat)
                             ChatThreadRow(
-                                title: chat.title,
+                                title: model.title(of: chat),
                                 icon: model.isChatDone(chat) ? "checkmark.circle" : chat.isPinned ? "pin.fill" : "bubble.left",
-                                isSelected: chat.id == currentID
+                                isSelected: chat.id == currentID,
+                                onRename: { model.renameChat(chat, to: $0) },
+                                onTask: linked.map { found in {
+                                    isShowing = false
+                                    model.openTask(found.task, project: found.project)
+                                } },
+                                onCreateTask: linked == nil ? project.map { project in {
+                                    isShowing = false
+                                    model.createTask(from: chat, in: project)
+                                } } : nil
                             ) { show(chat) }
                             .disabled(!exists(chat.directory))
                         }
@@ -225,10 +249,32 @@ private struct ChatThreadRow: View {
     let title: String
     let icon: String
     let isSelected: Bool
+    var onRename: ((String) -> Void)? = nil
+    /// Set when the chat is linked to a task.
+    var onTask: (() -> Void)? = nil
+    /// Set when the chat has no task yet and one can be made.
+    var onCreateTask: (() -> Void)? = nil
     let action: () -> Void
     @State private var isHovered = false
+    @State private var isRenaming = false
 
     var body: some View {
+        if isRenaming {
+            HStack(spacing: 8) {
+                Color.clear.frame(width: 14)
+                InlineRenameField(name: title) { name in
+                    isRenaming = false
+                    if let name { onRename?(name) }
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
@@ -239,7 +285,10 @@ private struct ChatThreadRow: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
+            .padding(.leading, 8)
+            // Room for the button.
+            .padding(.trailing, 8 + (onTask == nil && onCreateTask == nil ? 0 : TaskLinkButton.room)
+                + (isHovered && onRename != nil ? 22 : 0))
             .frame(height: 26)
             .background(
                 isSelected ? Theme.selection : isHovered ? Theme.cardBackgroundStrong : .clear,
@@ -248,6 +297,19 @@ private struct ChatThreadRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 2) {
+                if isHovered, onRename != nil {
+                    IconButton(title: "Đổi tên", icon: "pencil", weight: .regular, side: 22) { isRenaming = true }
+                }
+                if let onTask {
+                    TaskLinkButton(isOnSelection: isSelected, action: onTask)
+                } else if let onCreateTask {
+                    TaskLinkButton(isOnSelection: isSelected, creates: true, action: onCreateTask)
+                }
+            }
+            .padding(.trailing, 4)
+        }
         .onHover { isHovered = $0 }
     }
 }

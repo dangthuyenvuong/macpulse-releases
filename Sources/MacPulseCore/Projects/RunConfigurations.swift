@@ -33,6 +33,8 @@ public struct ToolbarButton: Equatable, Sendable {
     public let title: String
     /// The task's codicon name.
     public var icon: String?
+    /// `presentation.close`: the terminal goes once the command succeeds.
+    public var closesTerminal = false
 }
 
 /// What one new terminal runs.
@@ -103,7 +105,11 @@ public struct RunConfigurations: Equatable, Sendable {
             let custom = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             guard custom?.isEmpty == false || value as? Bool == true,
                   seenButtons.insert(name).inserted else { return nil }
-            return ToolbarButton(task: name, title: custom ?? name, icon: appearance(of: task).icon)
+            let close = (task["presentation"] as? [String: Any])?["close"] as? Bool
+            return ToolbarButton(
+                task: name, title: custom ?? name, icon: appearance(of: task).icon,
+                closesTerminal: close == true
+            )
         }
         let launch = result.object(result.launchText)
         for entry in dictionaries(launch["configurations"]) + dictionaries(launch["compounds"]) {

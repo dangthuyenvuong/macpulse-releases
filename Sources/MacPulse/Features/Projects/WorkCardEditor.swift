@@ -64,9 +64,15 @@ struct WorkCardEditor: View {
                                     save()
                                     if !saveFailed { model.commitTask(card, project: projectID) }
                                 } : nil
-                            ) { app, inWorktree in
+                            ) { app, inWorktree, background in
                                 save()
-                                if !saveFailed {
+                                guard !saveFailed else { return }
+                                if let background {
+                                    model.runInBackground(
+                                        card, board: board.id, project: projectID,
+                                        options: background, inWorktree: inWorktree
+                                    )
+                                } else {
                                     model.assign(card, board: board.id, project: projectID, to: app, inWorktree: inWorktree)
                                 }
                             }

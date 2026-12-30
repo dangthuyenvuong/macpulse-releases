@@ -9,6 +9,7 @@ struct CodeTextView: NSViewRepresentable {
     /// Nil shows the text without colors.
     let language: SyntaxLanguage?
     var isEditable = true
+    var memory: EditorMemory?
     let onChange: (String) -> Void
 
     @MainActor
@@ -18,6 +19,7 @@ struct CodeTextView: NSViewRepresentable {
         /// The text last put in the view. Comparing with it is cheap, where reading
         /// a large text back from the view on every redraw is not.
         var shown = ""
+        var memory: EditorMemory?
         init(language: SyntaxLanguage?, onChange: @escaping (String) -> Void) {
             highlighter = EditorHighlighter(language: language)
             self.onChange = onChange
@@ -69,7 +71,14 @@ struct CodeTextView: NSViewRepresentable {
             textView.textContainer?.containerSize = NSSize(width: unlimited, height: unlimited)
             context.coordinator.highlighter.attach(to: textView, in: scrollView)
         }
+        context.coordinator.memory = memory
+        // The text is put in by the first update, which runs before this.
+        memory?.restore(scrollView)
         return scrollView
+    }
+
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        coordinator.memory?.keep(scrollView)
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {

@@ -11,8 +11,10 @@ Ngoài phạm vi đợt này: PR, CI, deploy, thông báo macOS.
 
 ## 2. Luồng chính
 
-1. Trên task, bấm **Giao cho AI** và chọn:
-   - Claude Code hoặc ChatGPT (nhớ lựa chọn gần nhất).
+1. Trên task, bấm **Giao cho AI** và chọn (chưa mở gì; lựa chọn lưu trong `task-links`,
+   còn đổi được đến khi bấm **Thực thi**, là lúc bước 2 và 3 chạy. Model và effort không
+   chọn ở MacPulse vì liên kết mở chat không nhận, người dùng tự chọn trong app AI):
+   - Claude Code hoặc ChatGPT.
    - Nơi làm: **nhánh hiện tại** (mặc định) hoặc **worktree riêng**.
    - Repo, chỉ hỏi khi workspace có nhiều repo.
 2. MacPulse tạo nhánh và worktree nếu được chọn.
@@ -48,6 +50,15 @@ Khi commit, thêm dòng: MacPulse-Task: <id>
 - Tiêu đề task có thể đến từ server đồng bộ hoặc repo của người khác, nên cắt còn một
   dòng. Vì người dùng phải bấm gửi, họ luôn thấy prompt trước khi chạy.
 
+### Chạy nền (chỉ Claude, mặc định)
+
+"Thực thi" chạy `claude --bg` với cùng nội dung trên, kèm model, effort và chế độ quyền đã chọn.
+Chat được gắn ngay theo id phiên, không chờ người dùng gửi. Phiên nền bật Remote Control, nên
+đang làm hoặc đang chờ thì "Mở" hiện trực tiếp trong app Claude mà không dừng. Phiên đã xong
+thì MacPulse dừng nó rồi mở như chat thường (app không resume chat mà phiên nền còn giữ). CLI chưa đăng nhập thì task hiện lệnh
+`claude auth login` và nút chạy. Thư mục chưa được tin cậy thì người dùng tự đồng ý trong
+terminal.
+
 ## 4. Nhận ra phiên chat
 
 `ClaudeCatalog` và `CodexCatalog` đã đọc tin nhắn đầu của mỗi phiên. Thêm việc tìm
@@ -58,6 +69,11 @@ Khi commit, thêm dòng: MacPulse-Task: <id>
 - Một task có thể có nhiều phiên.
 - Người dùng xóa dòng đánh dấu thì không tự gắn được. Khi đó dùng **Gắn chat có sẵn** (chọn
   từ danh sách chat của dự án). Cũng có **Gỡ**.
+
+**Tạo task từ chat** (chiều ngược lại): chat chưa gắn task có nút **+ Task**, đúng chỗ của nút **Task**.
+MacPulse tạo thẻ tên theo chat, nội dung là tin nhắn đầu tiên, ở bảng đang chọn, cột "Đang làm", gắn
+chat vào thẻ rồi mở thẻ. Trước khi tạo có hộp thoại hỏi (sửa được tên), bấm Hủy thì không tạo gì. Xóa task trong app thì chat
+được gỡ liên kết và lại có nút **+ Task**. Không gửi gì vào chat.
 
 ## 5. Nhánh và worktree
 

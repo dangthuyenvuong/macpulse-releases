@@ -35,7 +35,7 @@ struct TaskCommit: Identifiable, Equatable, Sendable {
 
 extension ProjectsViewModel {
     /// The folder a task's chats are started in and listed under.
-    private func taskChatFolder(_ app: ChatApp, of project: DevProject) -> String? {
+    func taskChatFolder(_ app: ChatApp, of project: DevProject) -> String? {
         project.chatProject(for: app) ?? (try? project.loadFolders().first?.path)
     }
 
@@ -45,7 +45,7 @@ extension ProjectsViewModel {
         return loaded ?? TaskLinks()
     }
 
-    private func changeLinks(of project: UUID, _ change: (inout TaskLinks) -> Void) {
+    func changeLinks(of project: UUID, _ change: (inout TaskLinks) -> Void) {
         let file = TaskLinks.file(projectsFile: store.fileURL, project: project)
         do {
             var links = try TaskLinks.load(file)
@@ -55,6 +55,119 @@ extension ProjectsViewModel {
         } catch {
             errorMessage = "Không lưu được liên kết chat: \(error.localizedDescription)"
         }
+    }
+
+    /// Reads the links not read yet, so that chats can tell of their tasks.
+    func loadTaskLinks() {
+        for project in list.known where taskLinks[project.id] == nil {
+            let file = TaskLinks.file(projectsFile: store.fileURL, project: project.id)
+            taskLinks[project.id] = try? TaskLinks.load(file)
+        }
+    }
+
+    /// The task a chat is linked to, in whichever project that is.
+    func linkedTask(of chat: ChatSession) -> (project: UUID, task: UUID)? {
+        let link = TaskChat(app: chat.app, id: chat.id)
+        for project in list.known {
+            if let task = taskLinks[project.id]?.task(of: link) { return (project.id, task) }
+        }
+        return nil
+    }
+
+    /// Opens a task's window over whatever is on screen.
+    func openTask(_ task: UUID, project id: UUID) {
+        guard let storage = boardStore(of: id) else {
+            return report("Không mở được task", "Không đọc được thư mục của dự án.")
+        }
+        // Boards already held may be behind the files.
+        boardsChanged(of: id)
+        Task {
+            let saved = await Task.detached { Result { try storage.load() } }.value
+            guard case .success(let found) = saved else {
+                return report("Không mở được task", "Không đọc được bảng công việc.")
+            }
+            let boards = loadedBoards(of: id) ?? found
+            guard let boards, let board = boards.boards.first(where: { $0.cards.contains { $0.id == task } }),
+                  let card = board.cards.first(where: { $0.id == task }) else {
+                // Deleted elsewhere, or on another branch: the user says which.
+                if !links(of: id).chats(of: task).isEmpty, confirmTask(
+                    "Task này không còn trên bảng công việc",
+                    "Gỡ liên kết thì chat trở lại như chưa có task. Nếu task chỉ đang ở nhánh git khác, hãy bấm Hủy.",
+                    action: "Gỡ liên kết"
+                ) { changeLinks(of: id) { $0.forget(task) } }
+                return
+            }
+            WorkCardWindow.show(card, board: board.id, project: id, boards: boards, store: storage, model: self)
+        }
+    }
+
+    /// The project whose board takes a task for a chat listed under `folder`:
+    /// the open one if the folder is its own, else the first it belongs to.
+    func taskProject(forChatsIn folder: String, app: ChatApp) -> DevProject? {
+        let candidates = [selectedProject].compactMap { $0 } + list.projects
+        return (candidates.first { $0.chatProject(for: app) == folder }
+            ?? candidates.first { folders(of: $0).contains { $0.path == folder } })
+            .flatMap { boardStore(of: $0.id) == nil ? nil : $0 }
+    }
+
+    /// Makes a task of a chat that has none, once the user agrees: on the board
+    /// last picked, with the chat's first message as its description, linked to
+    /// the chat and opened.
+    func createTask(from chat: ChatSession, in project: DevProject) {
+        // A second click while the chat is read must not make a second card.
+        guard linkedTask(of: chat) == nil, makingTaskOfChats.insert(chat.id).inserted else { return }
+        Task {
+            defer { makingTaskOfChats.remove(chat.id) }
+            let message = await catalog(chat.app).firstMessage(of: chat.id)
+            guard let title = askTaskTitle(for: chat, notes: message ?? "") else { return }
+            addTask(of: chat, title: title, notes: message ?? "", in: project)
+        }
+    }
+
+    /// Nil when the user cancels, and then nothing has been made.
+    private func askTaskTitle(for chat: ChatSession, notes: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = "Tạo task từ chat này?"
+        let preview = notes.count > 300 ? String(notes.prefix(300)) + "…" : notes
+        alert.informativeText = preview.isEmpty
+            ? "Không đọc được tin nhắn đầu tiên, task sẽ chưa có nội dung."
+            : "Nội dung task (tin nhắn đầu tiên):\n\n\(preview)"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.placeholderString = "Tên task"
+        field.stringValue = title(of: chat)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Tạo task")
+        alert.addButton(withTitle: "Hủy").keyEquivalent = "\u{1b}"
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let typed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? title(of: chat) : typed
+    }
+
+    private func addTask(of chat: ChatSession, title: String, notes: String, in project: DevProject) {
+        guard linkedTask(of: chat) == nil else { return }
+        guard let storage = boardStore(of: project.id), let saved = try? storage.load() ?? WorkBoards() else {
+            return report("Không tạo được task", "Không đọc được bảng công việc của dự án.")
+        }
+        // Links that cannot be read would leave a card with no chat.
+        let file = TaskLinks.file(projectsFile: store.fileURL, project: project.id)
+        guard (try? TaskLinks.load(file)) != nil else {
+            return report("Không tạo được task", "Không đọc được liên kết chat của dự án.")
+        }
+        var created: WorkCard?
+        let boards = updateBoards(of: project.id, fallback: saved) { data in
+            guard let id = data.selected?.id,
+                  let index = data.boards.firstIndex(where: { $0.id == id }) else { return }
+            created = data.boards[index].addTaskInHand(title: title, notes: notes)
+        }
+        guard boards != nil, let created else { return }
+        linkChat(chat, to: created.id, project: project.id)
+        openTask(created.id, project: project.id)
+    }
+
+    /// Notes which AI a task is to go to. Nothing is opened until it is run.
+    func setAssignment(_ assignment: TaskAssignment?, task: UUID, project: UUID) {
+        changeLinks(of: project) { $0.setAssignment(assignment, of: task) }
     }
 
     /// Opens a new chat with the task filled in. It is linked once the user sends
@@ -93,20 +206,28 @@ extension ProjectsViewModel {
         }
     }
 
-    private func openChat(
-        _ card: WorkCard, board: UUID, project id: UUID, app: ChatApp, folder: String,
-        storage: WorkBoardStore, worktree: TaskWorktree?
-    ) {
+    func taskPrompt(_ card: WorkCard, board: UUID, storage: WorkBoardStore, worktree: TaskWorktree?) -> String {
         // `.macpulse/boards`, so the rules are beside it.
-        let prompt = TaskPrompt.text(
+        TaskPrompt.text(
             for: card,
             taskFile: storage.boardFolder(board).appendingPathComponent("tasks/\(card.id.uuidString).json").path,
             rules: storage.folder.deletingLastPathComponent().appendingPathComponent("AGENTS.md").path,
             worktree: worktree
         )
+    }
+
+    private func openChat(
+        _ card: WorkCard, board: UUID, project id: UUID, app: ChatApp, folder: String,
+        storage: WorkBoardStore, worktree: TaskWorktree?
+    ) {
+        // `.macpulse/boards`, so the rules are beside it.
+        let prompt = taskPrompt(card, board: board, storage: storage, worktree: worktree)
         guard let url = app.newChatURL(folder: worktree?.path ?? folder, prompt: prompt) else { return }
         changeLinks(of: id) { $0.expect(card.id) }
-        if NSWorkspace.shared.open(url), docksChat { ClaudeDock.shared.placeWhenReady() }
+        // Kept when the app did not open, so that it can be run again.
+        guard NSWorkspace.shared.open(url) else { return }
+        changeLinks(of: id) { $0.setAssignment(nil, of: card.id) }
+        if docksChat { ClaudeDock.shared.placeWhenReady() }
     }
 
     /// Links the chats whose first message names a task that was handed over.
@@ -115,8 +236,10 @@ extension ProjectsViewModel {
         for project in list.projects {
             var links = links(of: project.id)
             var started: [UUID] = []
+            var adopted: [String: UUID] = [:]
             for (session, task) in found where links.adopt(TaskChat(app: app, id: session), to: task) {
                 started.append(task)
+                adopted[session] = task
             }
             if links != taskLinks[project.id] { taskLinks[project.id] = links }
             guard !started.isEmpty else { continue }
@@ -125,11 +248,13 @@ extension ProjectsViewModel {
             } catch {
                 errorMessage = "Không lưu được liên kết chat: \(error.localizedDescription)"
             }
+            let cards = (try? boardStore(of: project.id)?.load())?.boards.flatMap(\.namedCards)
+            nameTaskChats(adopted, cards: cards ?? [])
             startTasks(started, in: project.id)
         }
     }
 
-    private func startTasks(_ tasks: [UUID], in project: UUID) {
+    func startTasks(_ tasks: [UUID], in project: UUID) {
         guard let saved = try? boardStore(of: project)?.load() else { return }
         _ = updateBoards(of: project, fallback: saved) { data in
             for i in data.boards.indices {
@@ -353,11 +478,11 @@ extension ProjectsViewModel {
     }
 
     /// Nil when the boards cannot be read.
-    func commitTargets(of project: UUID) async -> (open: [WorkCard], finished: [WorkCard])? {
+    func commitTargets(of project: UUID) async -> (all: [WorkCard], offered: [WorkCard])? {
         guard let storage = boardStore(of: project) else { return nil }
         return await Task.detached {
             (try? storage.load()).map {
-                ($0.boards.flatMap(\.commitTargets), $0.boards.flatMap(\.finishedCards))
+                ($0.boards.flatMap(\.namedCards), $0.boards.flatMap(\.commitTargets))
             }
         }.value
     }
@@ -386,7 +511,6 @@ extension ProjectsViewModel {
 
     /// Shows the worktree as a project tab, with its own files, git and terminals.
     func openWorktree(_ worktree: TaskWorktree, from project: UUID) {
-        WorkCardWindow.close(ifFor: project)
         add(URL(fileURLWithPath: worktree.path, isDirectory: true))
         NSApp.windows.first { $0.canBecomeMain && $0.isVisible }?.makeKeyAndOrderFront(nil)
     }
@@ -449,7 +573,7 @@ extension ProjectsViewModel {
         }
     }
 
-    private func confirmTask(_ title: String, _ message: String, action: String) -> Bool {
+    func confirmTask(_ title: String, _ message: String, action: String) -> Bool {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
@@ -459,7 +583,7 @@ extension ProjectsViewModel {
     }
 
     /// An alert, because the task's window may be in front of the main one.
-    private func report(_ title: String, _ message: String) {
+    func report(_ title: String, _ message: String) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
@@ -471,8 +595,11 @@ extension ProjectsViewModel {
         guard let app = chat.chatApp else { return }
         if let known, let project = list.known.first(where: { $0.id == id }) {
             showInApp(known, in: project)
-        } else if let url = app.chatURL(id: chat.id), NSWorkspace.shared.open(url), docksChat {
-            ClaudeDock.shared.placeWhenReady()
+        } else if let url = app.chatURL(id: chat.id) {
+            Task {
+                if app == .claude, !(await releaseBackgroundChat(chat.id)) { return }
+                if NSWorkspace.shared.open(url), docksChat { ClaudeDock.shared.placeWhenReady() }
+            }
         }
     }
 }

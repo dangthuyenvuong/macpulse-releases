@@ -44,6 +44,18 @@ struct TaskWorkTests {
         #expect(try TaskLinks.load(file) == links)
     }
 
+    @Test("A chosen AI is kept until it is run or taken off")
+    func assignment() throws {
+        let task = UUID()
+        var links = TaskLinks()
+        links.setAssignment(TaskAssignment(app: .codex, inWorktree: true), of: task)
+        let saved = try JSONDecoder().decode(TaskLinks.self, from: JSONEncoder().encode(links))
+        #expect(saved.assignment(of: task)?.chatApp == .codex)
+        #expect(saved.assignment(of: task)?.inWorktree == true)
+        links.setAssignment(nil, of: task)
+        #expect(links == TaskLinks())
+    }
+
     @Test("Starting a task moves it out of the to-do column only")
     func start() {
         var board = WorkBoard("B")
@@ -51,11 +63,21 @@ struct TaskWorkTests {
         let card = WorkCard(columnID: todo), finished = WorkCard(columnID: done)
         board.cards = [card, finished]
         board.start(card.id)
-        #expect(board.commitTargets.map(\.id) == [card.id])
-        #expect(board.finishedCards.map(\.id) == [finished.id])
         board.start(finished.id)
         #expect(board.cards.first { $0.id == card.id }?.columnID == doing)
         #expect(board.cards.first { $0.id == finished.id }?.columnID == done)
+    }
+
+    @Test("Only tasks waiting for a check are offered for a commit")
+    func commitTargets() {
+        var board = WorkBoard("B")
+        board.columns.insert(WorkBoard.Column("Kiểm tra lại"), at: 2)
+        let cards = board.columns.map { WorkCard(columnID: $0.id) }
+        var archived = WorkCard(columnID: board.columns[2].id)
+        archived.archived = Date()
+        board.cards = cards + [archived]
+        #expect(board.commitTargets.map(\.id) == [cards[2].id])
+        #expect(board.namedCards.map(\.id) == cards.map(\.id))
     }
 
     @Test("A committed task goes to the column that finishes cards")
@@ -172,4 +194,41 @@ struct TaskWorkTests {
         )
         #expect(await catalog.taskChats() == [session: card.id])
     }
+}
+
+@Test func taskMadeFromAChatStartsInHand() throws {
+    var board = WorkBoard("Công việc")
+    let first = board.addTaskInHand(title: "  Sửa lỗi\n đăng nhập ")
+    let card = try #require(first)
+    #expect(card.title == "Sửa lỗi đăng nhập")
+    #expect(card.columnID == board.columns[1].id)
+    #expect(board.cards == [card])
+
+    board.columns = [WorkBoard.Column("Hoàn thành"), WorkBoard.Column("Việc")]
+    let second = board.addTaskInHand(title: "Khác")
+    let other = try #require(second)
+    #expect(other.columnID == board.columns[1].id)
+}
+
+@Test func firstMessageKeepsOnlyWhatTheUserWrote() {
+    let text = FirstMessage.text(of: [
+        "<system-reminder>\nx\n</system-reminder>",
+        "<pasted_content id=\"1\">\nSửa lỗi đăng nhập\n</pasted_content id=\"1\">",
+    ])
+    #expect(text == "Sửa lỗi đăng nhập")
+    #expect(FirstMessage.text(of: ["<command-name>/clear</command-name>"]) == nil)
+}
+
+@Test func chatsOfADeletedTaskAreFreeAgain() {
+    var links = TaskLinks()
+    let task = UUID(), other = UUID()
+    let chat = TaskChat(app: .claude, id: "a")
+    links.expect(task)
+    links.link(chat, to: task)
+    links.forget(task)
+    #expect(links.chats(of: task).isEmpty)
+    let readopted = links.adopt(chat, to: task)
+    #expect(!readopted)
+    links.link(chat, to: other)
+    #expect(links.task(of: chat) == other)
 }

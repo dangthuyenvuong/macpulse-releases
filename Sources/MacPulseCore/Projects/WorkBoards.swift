@@ -190,16 +190,15 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
         return cards.filter { $0.archived == nil && $0.percent < 100 && !finished.contains($0.columnID) }.count
     }
 
-    /// The tasks a commit can be for: those in hand, then those still to do.
+    /// The tasks offered for a commit: those whose work waits to be checked.
     public var commitTargets: [WorkCard] {
-        let open = columns.filter { !$0.finishesCards }
-        return (open.dropFirst() + open.prefix(1)).flatMap { ordered(cards, in: $0) }
+        columns.filter(\.awaitsReview).flatMap { ordered(cards, in: $0) }
     }
 
-    /// Not offered for a commit, but one may still name them: a commit taken back
-    /// brings its tasks along.
-    public var finishedCards: [WorkCard] {
-        columns.filter(\.finishesCards).flatMap { ordered(cards, in: $0) }
+    /// Every card on the board. A commit may name one that is not offered: a
+    /// commit taken back brings its tasks along.
+    public var namedCards: [WorkCard] {
+        columns.flatMap { ordered(cards, in: $0) }
     }
 
     /// The cards shown in a column, in order: pinned first.
@@ -227,6 +226,18 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
         }
         cards.remove(at: index)
         cards.insert(card, at: target.flatMap { t in cards.firstIndex { $0.id == t } } ?? cards.endIndex)
+    }
+
+    /// A card for work a chat is already doing, so it starts as in hand. Without
+    /// a column named so, it goes to the first one that does not finish cards.
+    public mutating func addTaskInHand(title: String, notes: String = "") -> WorkCard? {
+        guard let column = columns.first(where: { $0.name == "Đang làm" })
+            ?? columns.first(where: { !$0.finishesCards }) ?? columns.first else { return nil }
+        var card = WorkCard(columnID: column.id)
+        card.title = String(title.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(120))
+        card.notes = notes
+        upsert(card)
+        return cards.last
     }
 
     /// Work has begun on a card: it leaves "to do" where there is a column for

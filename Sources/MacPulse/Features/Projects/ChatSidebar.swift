@@ -20,11 +20,17 @@ struct ChatSidebar: View {
     @State private var focused: (id: String, date: Date)?
     /// Shown as open at once, before the Claude app has recorded it.
     @State private var clicked: (id: String, date: Date)?
-    @State private var search = ""
-    @State private var showsArchived = false
-    @State private var showsDone = false
     /// Raised to read the chats again.
     let reload: Int
+
+    private var filterKey: String { "\(project.id)/\(app.rawValue)" }
+    private var filter: ChatFilter {
+        get { model.chatFilters[filterKey] ?? ChatFilter() }
+        nonmutating set { model.chatFilters[filterKey] = newValue }
+    }
+    private var search: String { filter.search }
+    private var showsArchived: Bool { filter.showsArchived }
+    private var showsDone: Bool { filter.showsDone }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -56,6 +62,7 @@ struct ChatSidebar: View {
                 try? await Task.sleep(for: .seconds(10))
             }
         }
+        .task(id: project.id) { model.loadTaskLinks() }
         // Cheap to read, and starting or finishing should show at once.
         .task {
             while !Task.isCancelled {
@@ -108,7 +115,7 @@ struct ChatSidebar: View {
     /// The search box, with the Claude project its chats come from at its end.
     private var searchField: some View {
         HStack(spacing: 8) {
-            TextField("Tìm chat", text: $search)
+            TextField("Tìm chat", text: Binding(get: { filter.search }, set: { filter.search = $0 }))
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .disabled(chatProject == nil)
@@ -162,7 +169,7 @@ struct ChatSidebar: View {
     /// What is still being worked on; searching reaches done chats too.
     private var shown: [ChatSession] {
         listed.filter {
-            search.isEmpty ? !isDone($0) : $0.title.localizedStandardContains(search)
+            search.isEmpty ? !isDone($0) : model.title(of: $0).localizedStandardContains(search)
         }
     }
 
@@ -199,18 +206,21 @@ struct ChatSidebar: View {
                         }
                     }
                     if sessions?.contains(where: \.isArchived) == true {
-                        Toggle("Hiện chat đã lưu trữ", isOn: $showsArchived)
+                        Toggle("Hiện chat đã lưu trữ", isOn: Binding(
+                            get: { filter.showsArchived }, set: { filter.showsArchived = $0 }
+                        ))
                             .font(.system(size: 11))
                             .controlSize(.small)
                             .padding(10)
                     }
                 }
+                .background(ScrollMemory(key: "chats/\(filterKey)", model: model))
             }
         }
     }
 
     private var doneHeader: some View {
-        Button { showsDone.toggle() } label: {
+        Button { filter.showsDone.toggle() } label: {
             HStack(spacing: 6) {
                 Image(systemName: showsDone ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8, weight: .semibold))
@@ -227,20 +237,32 @@ struct ChatSidebar: View {
         .buttonStyle(.plain)
     }
 
+    /// A task's worktree has no board of its own.
+    private var hasBoard: Bool { !TaskWorktree.isTaskWorktree(project.path) }
+
     private func row(_ session: ChatSession) -> some View {
-        ChatSessionRow(
+        let linked = model.linkedTask(of: session)
+        return ChatSessionRow(
             session: session,
+            title: model.title(of: session),
             isActive: model.activeChat(app, of: project.id) == session.id,
             isOpen: model.isClaudeSessionOpen(session.id, in: project.id),
             isBusy: busy.contains(session.id),
             isWaiting: model.isWaiting(session.id, app: app),
             isUnread: !busy.contains(session.id) && model.isUnread(session.id, app: app),
             isDone: isDone(session),
-            exists: FileManager.default.fileExists(atPath: session.directory)
+            exists: FileManager.default.fileExists(atPath: session.directory),
+            onTask: linked.map { found in { model.openTask(found.task, project: found.project) } },
+            onCreateTask: linked == nil && hasBoard ? { model.createTask(from: session, in: project) } : nil
         ) {
             clicked = (session.id, Date())
             noteOpenChat()
             model.showInApp(session, in: project)
+        } onRenameStart: {
+            // The chat app may be on its way forward from the first click.
+            ClaudeDock.shared.keepKeyboard(from: app)
+        } onRename: { name in
+            model.renameChat(session, to: name)
         } onDone: {
             model.toggleChatDone(session)
         } onPin: {
@@ -252,6 +274,31 @@ struct ChatSidebar: View {
             }
         }
     }
+}
+
+/// What a chat list is narrowed to, and which of its parts are open.
+struct ChatFilter {
+    var search = ""
+    var showsArchived = false
+    var showsDone = false
+}
+
+/// Tells whether the click being handled fell inside the view it is behind.
+private struct ClickArea: NSViewRepresentable {
+    @MainActor
+    final class Handle {
+        weak var view: NSView?
+
+        var wasClicked: Bool {
+            guard let view, let event = NSApp.currentEvent, event.window === view.window else { return false }
+            return view.bounds.contains(view.convert(event.locationInWindow, from: nil))
+        }
+    }
+
+    let handle: Handle
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) { handle.view = view }
 }
 
 /// Starts a chat, as wide as the column so it is easy to find and hit.
@@ -285,6 +332,7 @@ private struct NewChatButton: View {
 
 private struct ChatSessionRow: View {
     let session: ChatSession
+    let title: String
     let isActive: Bool
     let isOpen: Bool
     let isBusy: Bool
@@ -295,10 +343,38 @@ private struct ChatSessionRow: View {
     /// Marked as finished.
     let isDone: Bool
     let exists: Bool
+    /// Set when the chat is linked to a task.
+    let onTask: (() -> Void)?
+    /// Set when the chat has no task yet and one can be made.
+    let onCreateTask: (() -> Void)?
     let action: () -> Void
+    let onRenameStart: () -> Void
+    let onRename: (String) -> Void
     let onDone: () -> Void
     let onPin: () -> Void
     @State private var isHovered = false
+    /// Where the name is, to tell a click on it from one on the rest of the row.
+    @State private var titleArea = ClickArea.Handle()
+    @State private var isRenaming = false
+    /// A click on the name waits, in case a second one follows.
+    @State private var opening: Task<Void, Never>?
+
+    private func click() {
+        let clicks = NSApp.currentEvent?.clickCount ?? 1
+        opening?.cancel()
+        guard titleArea.wasClicked else { return action() }
+        if clicks > 1 { return startRenaming() }
+        opening = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            if !Task.isCancelled { action() }
+        }
+    }
+
+    private func startRenaming() {
+        opening?.cancel()
+        isRenaming = true
+        onRenameStart()
+    }
 
     private static func shortAge(of date: Date) -> String {
         let minutes = max(0, Int(Date().timeIntervalSince(date) / 60))
@@ -315,7 +391,24 @@ private struct ChatSessionRow: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        if isRenaming { renameRow } else { row }
+    }
+
+    private var renameRow: some View {
+        HStack(spacing: 7) {
+            Color.clear.frame(width: 14, height: 16)
+            InlineRenameField(name: title) { name in
+                isRenaming = false
+                if let name { onRename(name) }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(isActive ? Theme.selection : Theme.cardBackgroundStrong)
+    }
+
+    private var row: some View {
+        Button(action: click) {
             HStack(spacing: 7) {
                 // Kept empty for other chats, so the titles stay in line.
                 ZStack {
@@ -339,10 +432,13 @@ private struct ChatSessionRow: View {
                     }
                 }
                 .frame(width: 14, height: 16)
-                Text(session.title)
+                // The pin button stands here under the pointer.
+                .opacity(isHovered ? 0 : 1)
+                Text(title)
                     .font(.system(size: 12, weight: isUnread || isWaiting ? .bold : .regular))
                     .foregroundStyle(isDone && !isActive ? Theme.secondaryText : .white)
                     .lineLimit(1)
+                    .background(ClickArea(handle: titleArea))
                 Spacer(minLength: 0)
                 if isWaiting {
                     Text("Chờ trả lời")
@@ -376,7 +472,7 @@ private struct ChatSessionRow: View {
             }
             .padding(.leading, 10)
             // Room for the buttons.
-            .padding(.trailing, isHovered ? 58 : 10)
+            .padding(.trailing, (isHovered ? 34 : 10) + (onTask == nil && onCreateTask == nil ? 0 : TaskLinkButton.room))
             .padding(.vertical, 6)
             .background(isActive ? Theme.selection : isHovered ? Theme.cardBackgroundStrong : .clear)
             .contentShape(Rectangle())
@@ -384,26 +480,81 @@ private struct ChatSessionRow: View {
         .buttonStyle(.plain)
         .disabled(!exists)
         .opacity(exists ? 1 : 0.45)
-        .overlay(alignment: .trailing) {
+        .overlay(alignment: .leading) {
             if isHovered {
-                HStack(spacing: 2) {
+                IconButton(
+                    title: session.isPinned ? "Bỏ ghim" : "Ghim",
+                    icon: session.isPinned ? "pin.slash" : "pin",
+                    weight: .regular, side: 22, action: onPin
+                )
+                .padding(.leading, 6)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 2) {
+                if isHovered {
                     IconButton(
                         title: isDone ? "Mở lại" : "Đánh dấu xong",
                         icon: isDone ? "arrow.uturn.backward" : "checkmark",
                         weight: .regular, side: 22, action: onDone
                     )
-                    IconButton(
-                        title: session.isPinned ? "Bỏ ghim" : "Ghim",
-                        icon: session.isPinned ? "pin.slash" : "pin",
-                        weight: .regular, side: 22, action: onPin
-                    )
                 }
-                .padding(.trailing, 8)
+                // Last, so hovering does not move it from under the pointer.
+                if let onTask {
+                    TaskLinkButton(isOnSelection: isActive, action: onTask)
+                } else if let onCreateTask {
+                    TaskLinkButton(isOnSelection: isActive, creates: true, action: onCreateTask)
+                }
             }
+            .padding(.trailing, 8)
         }
         .onHover { isHovered = $0 }
         .accessibilityAddTraits(isActive ? .isSelected : [])
-        .help(exists ? session.title : "Thư mục của chat này không còn: \(session.directory)")
+        .help(exists ? title : "Thư mục của chat này không còn: \(session.directory)")
+    }
+}
+
+/// Opens the task of a linked chat, or makes one of a chat that has none, from
+/// the same place. Filled for a task there is, outlined for one to be made.
+struct TaskLinkButton: View {
+    static let width: CGFloat = 50
+    /// What a row leaves free for it.
+    static let room = width + 4
+
+    /// White on blue there, the other way round elsewhere.
+    let isOnSelection: Bool
+    var creates = false
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: creates ? "plus" : "checklist")
+                    .font(.system(size: 9.5, weight: .bold))
+                Text("Task")
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .foregroundStyle(creates || !isOnSelection ? .white : Theme.selection)
+            .frame(width: Self.width, height: 19)
+            .background(fill, in: Capsule())
+            .overlay {
+                if creates { Capsule().strokeBorder(Color.white.opacity(isOnSelection ? 0.8 : 0.35)) }
+            }
+            .brightness(isHovered && !creates ? (isOnSelection ? -0.08 : 0.1) : 0)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .tooltip(title)
+        .accessibilityLabel(title)
+    }
+
+    private var title: String { creates ? "Tạo task từ chat này" : "Mở task" }
+
+    private var fill: Color {
+        if creates { return Color.white.opacity(isHovered ? 0.22 : 0) }
+        return isOnSelection ? .white : Theme.selection
     }
 }
 

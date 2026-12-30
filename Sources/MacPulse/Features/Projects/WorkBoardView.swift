@@ -83,9 +83,12 @@ struct WorkBoardView: View {
     @State private var naming: Naming?
     @State private var name = ""
     @State private var deletingColumn: WorkBoard.Column?
+    @State private var deletingCard: WorkCard?
     @State private var hover: UUID?
     @State private var hoverCard: UUID?
     @State private var settingsColumn: UUID?
+    /// The card under the pointer, which shows its menu button.
+    @State private var pointedCard: UUID?
 
     /// The columns are edited on space-erp only, as its server is an older one.
 
@@ -128,6 +131,14 @@ struct WorkBoardView: View {
         ) { column in
             Button("Hủy", role: .cancel) {}
             Button("Xóa", role: .destructive) { change { $0.removeColumn(column.id) } }
+        }
+        .alert(
+            "Xóa công việc “\(deletingCard?.displayTitle ?? "")”?",
+            isPresented: Binding(get: { deletingCard != nil }, set: { if !$0 { deletingCard = nil } }),
+            presenting: deletingCard
+        ) { card in
+            Button("Hủy", role: .cancel) {}
+            Button("Xóa", role: .destructive) { change { $0.cards.removeAll { $0.id == card.id } } }
         }
     }
 
@@ -358,20 +369,39 @@ struct WorkBoardView: View {
             } isTargeted: { active in
                 if active { hoverCard = card.id } else if hoverCard == card.id { hoverCard = nil }
             }
-            .contextMenu {
-                Button("Mở") { open(card) }
-                Button(card.pinned == true ? "Bỏ ghim" : "Ghim lên đầu") {
-                    update(card) { $0.pinned = $0.pinned != true }
-                }
-                Menu("Chuyển tới cột") {
-                    ForEach(board.columns.filter { $0.id != column.id }) { target in
-                        Button(target.name) { _ = drop([card.id.uuidString], on: target) }
+            .accessibilityAction(named: "Mở menu") { showMenu(card, column: column) }
+            .overlay { RightClickArea { showMenu(card, column: column) } }
+            .overlay(alignment: .topTrailing) {
+                if pointedCard == card.id {
+                    IconButton(title: "Tùy chọn công việc", icon: "ellipsis", iconSize: 12) {
+                        showMenu(card, column: column)
                     }
+                    .padding(6)
                 }
-                Button("Nhân bản") { update(card.copy(to: column.id)) { _ in } }
-                Divider()
-                Button("Lưu trữ") { update(card) { $0.archived = Date() } }
             }
+            // Over the button too, so it does not go when the pointer reaches it.
+            .onHover { inside in
+                if inside { pointedCard = card.id } else if pointedCard == card.id { pointedCard = nil }
+            }
+    }
+
+    private func showMenu(_ card: WorkCard, column: WorkBoard.Column) {
+        let targets = board.columns.filter { $0.id != column.id }.map { target in
+            WorkCardMenu.Entry.action(target.name) { _ = drop([card.id.uuidString], on: target) }
+        }
+        let entries: [WorkCardMenu.Entry] = [
+            .action("Mở") { open(card) },
+            .action(card.pinned == true ? "Bỏ ghim" : "Ghim lên đầu") {
+                update(card) { $0.pinned = $0.pinned != true }
+            },
+            .submenu("Chuyển tới cột", targets),
+            .action("Nhân bản") { update(card.copy(to: column.id)) { _ in } },
+            .divider,
+            .action("Lưu trữ") { update(card) { $0.archived = Date() } },
+            .action("Xóa…") { deletingCard = card },
+        ]
+        // Later: the menu holds the run loop, and this may be inside an event monitor.
+        DispatchQueue.main.async { WorkCardMenu.popUp(entries) }
     }
 
     private func update(_ card: WorkCard, _ body: (inout WorkCard) -> Void) {
@@ -406,6 +436,8 @@ struct WorkCardTile: View {
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(3)
             }
+            // Room for the menu button shown on hover.
+            .padding(.trailing, 20)
             if card.percent > 0 && card.percent < 100 {
                 ProgressView(value: Double(card.percent), total: 100)
                     .progressViewStyle(.linear).controlSize(.mini).tint(BoardStyle.accent)

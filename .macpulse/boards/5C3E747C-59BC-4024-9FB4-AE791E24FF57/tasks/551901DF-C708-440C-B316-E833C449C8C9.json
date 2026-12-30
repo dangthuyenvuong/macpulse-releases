@@ -1,0 +1,62 @@
+{
+  "assignee" : "",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
+  "created" : 820319835.321988,
+  "history" : [
+    {
+      "date" : 820319841.400393,
+      "id" : "11011D30-F9E5-4E4C-B99D-FA53CA2A2A8A",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820319842.521237,
+      "id" : "18ADD36B-53D5-48A4-8668-FAD0EA4453FB",
+      "text" : "Đổi tên thành “Thêm gắn”"
+    },
+    {
+      "date" : 820319845.009941,
+      "id" : "347259BA-D632-42E6-AEF8-43E4B78C9BE6",
+      "text" : "Đổi tên thành “Thêm”"
+    },
+    {
+      "date" : 820319848.793573,
+      "id" : "A94B5FC1-F66A-4877-A0EB-02175CDBB939",
+      "text" : "Đổi tên thành “Thêm tạo”"
+    },
+    {
+      "date" : 820319850.087486,
+      "id" : "1B8BFB48-919A-4664-9D97-7C14D2EE2108",
+      "text" : "Đổi tên thành “Thêm tạo task từ”"
+    },
+    {
+      "date" : 820319854.029936,
+      "id" : "C9611EB9-B890-4D2C-99E9-923EFD83D3F5",
+      "text" : "Đổi tên thành “Thêm tạo task từ chat”"
+    },
+    {
+      "date" : 820319855.20993,
+      "id" : "9F16B902-8700-4955-878A-BDB56DF41EE4",
+      "text" : "Đổi tên thành “Thêm tạo task từ chat AI”"
+    },
+    {
+      "date" : 820319950.866779,
+      "id" : "DBCC4D9E-A020-4DBC-B491-C6042F24AB60",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820320073.101102,
+      "id" : "EF8E71B3-BFC1-4202-ACBB-621CBCA1B7E3",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820321133.903125,
+      "id" : "4DFC643D-E861-4F82-BD99-839BE346EC05",
+      "text" : "Chuyển sang “Hoàn thành”"
+    }
+  ],
+  "id" : "551901DF-C708-440C-B316-E833C449C8C9",
+  "notes" : "Hiện tại có thể tạo luồng chat từ todo và gắn button task trong luồng chat nhưng chưa có flow tạo task cho các luồng chat ngay trên chat AI, hãy thêm chức năng trên giúp ",
+  "priority" : "normal",
+  "progress" : 100,
+  "title" : "Thêm tạo task từ chat AI"
+}

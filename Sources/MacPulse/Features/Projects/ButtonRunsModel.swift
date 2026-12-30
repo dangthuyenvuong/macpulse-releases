@@ -15,6 +15,8 @@ final class ButtonRunsModel {
         let run: ButtonRun
         let outcome: Outcome
         var id: UUID { run.terminalID }
+        /// A failed command keeps its terminal, so the error can be read.
+        var closesTerminal: Bool { outcome == .succeeded && run.closesTerminal == true }
     }
 
     private(set) var running: [ButtonRun]
@@ -49,17 +51,21 @@ final class ButtonRunsModel {
     }
 
     /// `state` says whether the terminal of a run is gone, or has nothing left running.
-    func check(state: (ButtonRun) -> TerminalState) {
+    /// Returns the runs that just ended and ask for their terminal to be closed.
+    func check(state: (ButtonRun) -> TerminalState) -> [ButtonRun] {
+        var closing: [ButtonRun] = []
         for run in running {
             // Asked before the file is read: the shell writes it before going idle.
             let terminal = state(run)
             if let status = store.exitStatus(of: run.terminalID) {
-                finish(run, status == 0 ? .succeeded : .failed(status))
+                let result = finish(run, status == 0 ? .succeeded : .failed(status))
+                if result.closesTerminal { closing.append(run) }
             } else if terminal != .busy {
                 // Closed or stopped with ⌃C: the user did that, so no news.
                 drop(run)
             }
         }
+        return closing
     }
 
     enum TerminalState { case busy, idle, gone }
@@ -68,18 +74,19 @@ final class ButtonRunsModel {
         news.removeAll { $0.id == result.id }
     }
 
-    private func finish(_ run: ButtonRun, _ outcome: Outcome) {
+    private func finish(_ run: ButtonRun, _ outcome: Outcome) -> Result {
         drop(run)
         let result = Result(run: run, outcome: outcome)
         results.append(result)
         news.append(result)
         NSSound(named: outcome == .succeeded ? "Glass" : "Basso")?.play()
         if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
-        guard outcome == .succeeded else { return }
+        guard outcome == .succeeded else { return result }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
             self?.dismiss(result)
         }
+        return result
     }
 
     private func drop(_ run: ButtonRun) {

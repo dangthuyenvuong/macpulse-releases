@@ -7,12 +7,15 @@ public struct ButtonRun: Codable, Equatable, Sendable {
     /// The run item of its terminal, one per button.
     public let itemID: String
     public let title: String
+    /// Close the terminal once the command succeeds. Optional: added later.
+    public let closesTerminal: Bool?
 
-    public init(terminalID: UUID, projectID: UUID, itemID: String, title: String) {
+    public init(terminalID: UUID, projectID: UUID, itemID: String, title: String, closesTerminal: Bool? = nil) {
         self.terminalID = terminalID
         self.projectID = projectID
         self.itemID = itemID
         self.title = title
+        self.closesTerminal = closesTerminal
     }
 }
 

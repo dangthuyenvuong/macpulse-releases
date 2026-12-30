@@ -306,6 +306,7 @@ struct ProjectSidebar: View {
                     }
                 }
                 .padding(.bottom, 24)
+                .background(ScrollMemory(key: "tree/\(project.id)", model: model))
                 // Fill the column, so a right click below the rows still lands here.
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .topLeading)
                 .contentShape(Rectangle())

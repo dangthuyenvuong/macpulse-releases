@@ -40,6 +40,7 @@ public actor ClaudeCatalog: ChatCatalog {
         var directory: String?
         var finished: Date?
         var focused: Date?
+        var isNamedByUser = false
     }
 
     public init(transcripts: URL, desktop: URL, live: URL) {
@@ -104,7 +105,8 @@ public actor ClaudeCatalog: ChatCatalog {
                 lastActivity: app?.date ?? file.date,
                 isPinned: isPinned(file.id),
                 isPinnedInApp: app?.isPinned ?? false,
-                isArchived: app?.isArchived ?? false
+                isArchived: app?.isArchived ?? false,
+                isNamedByUser: app?.isNamedByUser ?? false
             )
         }
         .sorted { (rank($0.id), $1.lastActivity) < (rank($1.id), $0.lastActivity) }
@@ -116,24 +118,75 @@ public actor ClaudeCatalog: ChatCatalog {
         Set(running().filter { !$0.value.isWaiting }.keys)
     }
 
-    /// Each chat that is working, or waiting for an answer, with the folder its
-    /// process runs in.
-    private func running() -> [String: (directory: String, isWaiting: Bool)] {
+    /// A chat a background job holds, which the desktop app will not open until
+    /// the job is stopped.
+    public struct BackgroundJob: Equatable, Sendable {
+        public let id: String
+        public let isBusy: Bool
+        public let isWaiting: Bool
+        /// Its Remote Control id, when it has one.
+        public var remoteID: String? = nil
+
+        /// The desktop app shows a session by this while the job goes on. Only a
+        /// real id goes into the link.
+        public var liveURL: URL? {
+            guard let remoteID, remoteID.wholeMatch(of: /session_[A-Za-z0-9]+/) != nil else { return nil }
+            return URL(string: "claude://code/\(remoteID)")
+        }
+    }
+
+    public func backgroundJob(of sessionID: String) -> BackgroundJob? {
+        records().first { $0["sessionId"] as? String == sessionID && $0["kind"] as? String == "bg" }
+            .flatMap { record in
+                (record["jobId"] as? String).map {
+                    BackgroundJob(
+                        id: $0, isBusy: record["status"] as? String == "busy",
+                        isWaiting: record["status"] as? String == "waiting",
+                        remoteID: record["bridgeSessionId"] as? String
+                    )
+                }
+            }
+    }
+
+    /// The records of the processes still running.
+    private func records() -> [[String: Any]] {
         let urls = (try? FileManager.default.contentsOfDirectory(
             at: live, includingPropertiesForKeys: [.fileSizeKey]
         )) ?? []
-        var result: [String: (directory: String, isWaiting: Bool)] = [:]
+        var result: [[String: Any]] = []
         for url in urls.filter({ $0.pathExtension == "json" }).prefix(500) {
             guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 100_000,
                   let data = try? Data(contentsOf: url),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let status = object["status"] as? String, status == "busy" || status == "waiting",
-                  let id = object["sessionId"] as? String,
                   // A process that crashed leaves its record behind.
                   let pid = (object["pid"] as? Int).flatMap(pid_t.init(exactly:)), pid > 0,
                   kill(pid, 0) == 0 || errno == EPERM
             else { continue }
+            result.append(object)
+        }
+        return result
+    }
+
+    /// Each chat that is working, or waiting for an answer, with the folder its
+    /// process runs in.
+    private func running() -> [String: (directory: String, isWaiting: Bool)] {
+        var result: [String: (directory: String, isWaiting: Bool)] = [:]
+        for object in records() {
+            guard let status = object["status"] as? String, status == "busy" || status == "waiting",
+                  let id = object["sessionId"] as? String
+            else { continue }
             result[id] = (object["cwd"] as? String ?? "", status == "waiting")
+        }
+        return result
+    }
+
+    /// Background chats that finished a turn: the desktop app has no record of them.
+    private func finishedInBackground() -> [String: (directory: String, date: Date)] {
+        var result: [String: (directory: String, date: Date)] = [:]
+        for object in records() where object["kind"] as? String == "bg" && object["status"] as? String == "idle" {
+            guard let id = object["sessionId"] as? String, let date = object["statusUpdatedAt"] as? Double
+            else { continue }
+            result[id] = (object["cwd"] as? String ?? "", Date(timeIntervalSince1970: date / 1000))
         }
         return result
     }
@@ -143,6 +196,7 @@ public actor ClaudeCatalog: ChatCatalog {
     public func activity() -> [ChatActivity] {
         let known = desktopSessions()
         let live = running()
+        let background = finishedInBackground()
         let replaced = Set(known.values.flatMap(\.priorIDs))
         // A record can outlive its transcript, and such a chat is not listed.
         let folders = (try? FileManager.default.contentsOfDirectory(
@@ -152,13 +206,14 @@ public actor ClaudeCatalog: ChatCatalog {
         return listed.subtracting(replaced).compactMap { id in
             let record = known[id]
             let state = live[id]
-            guard record?.isArchived != true, state != nil || record?.finished != nil,
-                  let directory = record?.origin ?? record?.directory ?? state?.directory,
+            let finished = record?.finished ?? background[id]?.date
+            guard record?.isArchived != true, state != nil || finished != nil,
+                  let directory = record?.origin ?? record?.directory ?? state?.directory ?? background[id]?.directory,
                   let project = Self.projectPath(of: directory)
             else { return nil }
             return ChatActivity(
                 id: id, project: project, isBusy: state?.isWaiting == false,
-                finishedAt: state == nil ? record?.finished : nil, seenAt: record?.focused,
+                finishedAt: state == nil ? finished : nil, seenAt: record?.focused,
                 isWaiting: state?.isWaiting == true
             )
         }
@@ -177,6 +232,30 @@ public actor ClaudeCatalog: ChatCatalog {
         var result: [String: UUID] = [:]
         for file in recent { result[file.id] = head(of: file).task }
         return result
+    }
+
+    public func firstMessage(of id: String) -> String? {
+        guard UUID(uuidString: id) != nil else { return nil }
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: transcripts, includingPropertiesForKeys: nil
+        )) ?? []
+        let file = folders.prefix(500).lazy.map { $0.appendingPathComponent("\(id).jsonl") }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+        guard let file, let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        // Enough for a first message with pictures in it.
+        let data = (try? handle.read(upToCount: 8_000_000)) ?? Data()
+        for line in data.split(separator: 0x0A) {
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                  object["type"] as? String == "user", object["isMeta"] as? Bool != true,
+                  object["isCompactSummary"] as? Bool != true
+            else { continue }
+            let content = (object["message"] as? [String: Any])?["content"]
+            let parts = (content as? String).map { [$0] }
+                ?? (content as? [[String: Any]])?.compactMap { $0["text"] as? String } ?? []
+            if let text = FirstMessage.text(of: parts) { return text }
+        }
+        return nil
     }
 
     /// The chat the desktop app showed last, which is the open one, and when it
@@ -337,7 +416,8 @@ public actor ClaudeCatalog: ChatCatalog {
                 priorIDs: object["priorCliSessionIds"] as? [String] ?? [],
                 directory: object["cwd"] as? String,
                 finished: date("lastTurnEdgeAt"),
-                focused: date("lastFocusedAt")
+                focused: date("lastFocusedAt"),
+                isNamedByUser: object["titleSource"] as? String == "user"
             )
             recordCache[url] = (modified, id, session)
             result[id] = session

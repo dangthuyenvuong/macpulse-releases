@@ -51,6 +51,10 @@ public struct DevProjectList: Codable, Equatable, Sendable {
     public var chatSeenSince: Date?
     /// When each chat was marked done here.
     public var chatDone: [String: Date]?
+    /// Names given to chats here.
+    public var chatNames: [String: String]?
+    /// The task each chat handed over here was started for.
+    public var taskChatNames: [String: String]?
 
     public init(projects: [DevProject] = [], selectedID: UUID? = nil) {
         self.projects = projects
@@ -147,6 +151,30 @@ public struct DevProjectList: Codable, Equatable, Sendable {
         var seen = (chatSeen ?? [:]).filter { now.timeIntervalSince($0.value) < ChatActivity.unreadLifetime }
         seen[id] = date
         chatSeen = seen
+    }
+
+    /// A name given here, else one given in the app, else the task's, else the
+    /// app's own.
+    public func title(of chat: ChatSession) -> String {
+        chatNames?[chat.id] ?? (chat.isNamedByUser ? nil : taskChatNames?[chat.id]) ?? chat.title
+    }
+
+    /// An empty name gives the chat back the one it would have had.
+    public mutating func setChatName(_ name: String?, id: String) {
+        var names = chatNames ?? [:]
+        names[id] = name.flatMap(Self.chatName)
+        chatNames = names.isEmpty ? nil : names
+    }
+
+    /// Set once, when the chat is linked: renaming the task later leaves it.
+    public mutating func setTaskChatName(_ title: String, id: String) {
+        guard taskChatNames?[id] == nil, let name = Self.chatName(title) else { return }
+        taskChatNames = (taskChatNames ?? [:]).merging([id: name]) { $1 }
+    }
+
+    private static func chatName(_ text: String) -> String? {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.isEmpty ? nil : String(line.prefix(80))
     }
 
     /// Moves a tab to a position in the row.

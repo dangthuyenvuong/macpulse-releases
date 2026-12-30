@@ -8,11 +8,14 @@ struct WorkBoardSidebar: View {
     @State private var target: WorkBoard?
     @State private var deleting = false
     @State private var archiveOf: WorkBoard?
+    @State private var addingPlan = false
+    @State private var planName = ""
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 3) {
                 ForEach(model.workBoards?.boards ?? []) { row($0) }
+                planSection
             }
         }
         // The empty part below the list takes a right click too.
@@ -55,7 +58,67 @@ struct WorkBoardSidebar: View {
                 Text("Bảng này cũng sẽ bị xóa trên máy chủ và các máy đang đồng bộ dự án.")
             }
         }
+        #if DEBUG
+        .task(id: model.planDocuments.isEmpty) {
+            if let file = ProcessInfo.processInfo.environment["MACPULSE_PLAN_OPEN"], model.planDocumentPath == nil,
+               let document = model.planDocuments.first(where: { $0.id == file }) {
+                model.openPlan(document)
+            }
+        }
+        #endif
         .sheet(item: $archiveOf) { WorkArchiveSheet(model: model, boardID: $0.id) { archiveOf = nil } }
+    }
+
+    @ViewBuilder private var planSection: some View {
+        if !model.planDocuments.isEmpty {
+            HStack {
+                Text("Kế hoạch")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.secondaryText)
+                Spacer()
+                IconButton(title: "Thêm tài liệu kế hoạch", icon: "plus") {
+                    planName = ""
+                    addingPlan = true
+                }
+            }
+            .padding(.leading, 8)
+            .padding(.top, 14)
+            .alert("Tài liệu kế hoạch mới", isPresented: $addingPlan) {
+                TextField("Tên", text: $planName)
+                Button("Hủy", role: .cancel) {}
+                Button("Tạo") { model.addPlan(named: planName) }
+            }
+            ForEach(model.planDocuments) { planRow($0) }
+        }
+    }
+
+    private func planRow(_ document: PlanDocuments.Document) -> some View {
+        let selected = document.url.path == model.planDocumentPath
+        return Button {
+            model.openPlan(document)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "doc.text")
+                    .foregroundStyle(selected ? .white : Theme.secondaryText)
+                Text(document.title).lineLimit(1)
+                    .foregroundStyle(document.exists ? .primary : Theme.secondaryText)
+                Spacer(minLength: 4)
+                if model.isDirty(document.url.path) {
+                    Circle().fill(Theme.secondaryText).frame(width: 7, height: 7)
+                        .accessibilityLabel("Chưa lưu")
+                }
+            }
+            .padding(8)
+            .background(selected ? Theme.cardBackgroundStrong : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .contextMenu {
+            if document.exists {
+                Button("Chuyển vào Thùng rác", role: .destructive) { model.trashPlan(document) }
+            }
+        }
     }
 
     private var newBoardButton: some View {
@@ -87,8 +150,9 @@ struct WorkBoardSidebar: View {
     }
 
     private func row(_ board: WorkBoard) -> some View {
-        let selected = board.id == model.workBoards?.selected?.id
+        let selected = board.id == model.workBoards?.selected?.id && model.planDocumentPath == nil
         return Button {
+            model.closePlan()
             model.updateBoards { $0.selectedID = board.id }
         } label: {
             HStack(spacing: 8) {

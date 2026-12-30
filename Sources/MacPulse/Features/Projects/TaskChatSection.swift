@@ -10,8 +10,9 @@ struct TaskChatSection: View {
     let archived: Bool
     /// Set while the task waits for review. Offered only while it has no commit.
     let commit: (() -> Void)?
-    /// Saves the task and hands it over, in a worktree or not.
-    let assign: (ChatApp, Bool) -> Void
+    /// Saves the task and opens the chosen app for it, in a worktree or not.
+    /// With options it runs in the background instead.
+    let run: (ChatApp, Bool, BackgroundOptions?) -> Void
 
     @State private var choices: [ChatSession] = []
     @State private var choosingApp = false
@@ -20,15 +21,24 @@ struct TaskChatSection: View {
     @State private var commits: [TaskCommit]?
     @State private var worktreeState: TaskWorktreeState?
     @AppStorage("tasks.useWorktree") private var useWorktree = true
+    @AppStorage("tasks.background") private var useBackground = true
+    @AppStorage("tasks.model") private var lastModel = ""
+    @AppStorage("tasks.effort") private var lastEffort = ""
+    @AppStorage("tasks.permission") private var lastPermission = "auto"
+    @State private var code = ""
 
     private var chats: [TaskChat] { model.links(of: project).chats(of: task) }
     private var worktree: TaskWorktree? { model.links(of: project).worktree(of: task) }
+    private var assignment: TaskAssignment? { model.links(of: project).assignment(of: task) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Công việc AI").font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.secondaryText)
             ForEach(chats, id: \.self) { row($0) }
+            if let assignment, let app = assignment.chatApp, !archived {
+                assignmentBox(assignment, app: app)
+            }
             HStack(spacing: 8) {
                 TaskActionButton(title: "Giao cho AI", icon: "sparkles", tint: TaskTint.assign) { choosingApp = true }
                     .popover(isPresented: $choosingApp, arrowEdge: .bottom) { appPicker }
@@ -39,6 +49,13 @@ struct TaskChatSection: View {
             if let worktree { worktreeBox(worktree) }
             commitSection
         }
+        #if DEBUG
+        .task {
+            guard ProcessInfo.processInfo.environment["MACPULSE_TASK_EXECUTE"] == "1",
+                  let assignment, let app = assignment.chatApp else { return }
+            run(app, assignment.inWorktree, assignment.background)
+        }
+        #endif
         // Again when a chat is linked, so that it has its title.
         .task(id: chats) { choices = await model.taskChatChoices(of: project) }
         // Again right after a merge or a new worktree, not at the next round.
@@ -49,6 +66,181 @@ struct TaskChatSection: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+    }
+
+    /// The chosen AI, what can still be set, and the button that runs it.
+    private func assignmentBox(_ assignment: TaskAssignment, app: ChatApp) -> some View {
+        let busy = model.busyTasks.contains(task)
+        let background = app == .claude && !(assignment.opensInApp ?? !useBackground)
+        let options = assignment.background ?? BackgroundOptions(
+            model: lastModel.isEmpty ? nil : lastModel, effort: lastEffort.isEmpty ? nil : lastEffort,
+            permission: lastPermission
+        )
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ChatAppIcon(app: app, size: 16)
+                Text(app.title)
+                Spacer(minLength: 8)
+                Text("Chưa chạy").foregroundStyle(Theme.secondaryText)
+                IconButton(title: "Bỏ giao việc", icon: "xmark") {
+                    model.setAssignment(nil, task: task, project: project)
+                }
+                .disabled(busy)
+            }
+            .font(.system(size: 13))
+            if worktree == nil {
+                Toggle("Làm trong worktree riêng", isOn: Binding(
+                    get: { assignment.inWorktree },
+                    set: {
+                        useWorktree = $0
+                        change(assignment) { $0.inWorktree = useWorktree }
+                    }
+                ))
+                .toggleStyle(.checkbox).font(.system(size: 12))
+                .disabled(busy)
+            }
+            if app == .claude {
+                Toggle("Chạy nền (không cần bấm gửi)", isOn: Binding(
+                    get: { background },
+                    set: { on in
+                        useBackground = on
+                        change(assignment) { $0.opensInApp = !on }
+                    }
+                ))
+                .toggleStyle(.checkbox).font(.system(size: 12))
+                .disabled(busy)
+                if background { optionPickers(assignment, options).disabled(busy) }
+            }
+            if background, let problem = model.backgroundProblems[task] { problemBox(problem) }
+            HStack(spacing: 8) {
+                TaskActionButton(title: "Thực thi", icon: "play.fill", tint: Theme.selection, prominent: true) {
+                    run(app, assignment.inWorktree, background ? options : nil)
+                }
+                .disabled(busy)
+                if busy { ProgressView().controlSize(.small) }
+                Text(background
+                    ? "Claude Code làm ngay ở chế độ nền, có Remote Control. Bấm “Mở” để xem trong app Claude."
+                    : "Mở \(app.appName) với nội dung điền sẵn, bạn tự bấm gửi.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.tertiaryText)
+            }
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.bottom, 4)
+    }
+
+    private func change(_ assignment: TaskAssignment, _ edit: (inout TaskAssignment) -> Void) {
+        var new = assignment
+        edit(&new)
+        model.setAssignment(new, task: task, project: project)
+    }
+
+    private func optionPickers(_ assignment: TaskAssignment, _ options: BackgroundOptions) -> some View {
+        func binding(_ value: String, _ set: @escaping (inout BackgroundOptions, String) -> Void) -> Binding<String> {
+            Binding(get: { value }, set: { new in
+                var changed = options
+                set(&changed, new)
+                lastModel = changed.model ?? ""
+                lastEffort = changed.effort ?? ""
+                lastPermission = changed.permission
+                change(assignment) { $0.background = changed }
+            })
+        }
+        return HStack(spacing: 12) {
+            Picker("Model", selection: binding(options.model ?? "") { $0.model = $1.isEmpty ? nil : $1 }) {
+                Text("Mặc định").tag("")
+                ForEach(BackgroundOptions.models, id: \.self) { Text($0.capitalized).tag($0) }
+            }
+            Picker("Effort", selection: binding(options.effort ?? "") { $0.effort = $1.isEmpty ? nil : $1 }) {
+                Text("Mặc định").tag("")
+                ForEach(BackgroundOptions.efforts, id: \.self) { Text($0).tag($0) }
+            }
+            Picker("Quyền", selection: binding(options.permission) { $0.permission = $1 }) {
+                ForEach(BackgroundOptions.permissions, id: \.self) { Text(Self.permissionTitle($0)).tag($0) }
+            }
+        }
+        .pickerStyle(.menu)
+        .controlSize(.small)
+        .font(.system(size: 12))
+    }
+
+    private static func permissionTitle(_ mode: String) -> String {
+        switch mode {
+        case "auto": "Tự động"
+        case "acceptEdits": "Tự sửa file, hỏi khi chạy lệnh"
+        case "plan": "Chỉ lập kế hoạch"
+        case "manual": "Luôn hỏi"
+        default: "Bỏ qua mọi quyền"
+        }
+    }
+
+    /// What stopped the background run, with the button that fixes it.
+    @ViewBuilder
+    private func problemBox(_ problem: BackgroundProblem) -> some View {
+        let login = model.claudeLogin
+        VStack(alignment: .leading, spacing: 8) {
+            switch problem {
+            case .noCLI:
+                Text("Không thấy Claude Code đủ mới để chạy nền. Cài hoặc cập nhật rồi bấm Thực thi lại:")
+                commandText("curl -fsSL https://claude.ai/install.sh | bash")
+            case .signedOut(let cli):
+                Text("Claude Code (dòng lệnh) chưa đăng nhập. Nó đăng nhập riêng với app Claude.")
+                commandText(cli.commandLine(["auth", "login"]))
+                HStack(spacing: 8) {
+                    if login.isRunning {
+                        ProgressView().controlSize(.small)
+                        Text("Đăng nhập trong trình duyệt…")
+                        if let url = login.url {
+                            TaskActionButton(title: "Mở lại trang", icon: "safari", tint: TaskTint.test) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        TaskActionButton(title: "Hủy", icon: "xmark", tint: TaskTint.remove) { login.cancel() }
+                    } else {
+                        TaskActionButton(title: "Chạy đăng nhập", icon: "play.fill", tint: Theme.selection, prominent: true) {
+                            model.signInClaude(cli, task: task)
+                        }
+                    }
+                }
+                if login.isRunning {
+                    HStack(spacing: 8) {
+                        TextField("Dán mã nếu trang đăng nhập đưa mã", text: $code)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit { send(code: login) }
+                        TaskActionButton(title: "Gửi mã", icon: "return", tint: TaskTint.test) { send(code: login) }
+                    }
+                }
+                if let error = login.error { Text(error).foregroundStyle(Theme.red) }
+            case .untrusted(let cli, let folder):
+                Text("Claude Code chưa được phép làm việc ở \(folder). Mở terminal, chọn đồng ý tin cậy thư mục, "
+                    + "thoát bằng /exit rồi bấm Thực thi lại.")
+                commandText(cli.commandLine([]))
+                TaskActionButton(title: "Chạy trong terminal", icon: "terminal", tint: Theme.selection, prominent: true) {
+                    model.trustFolder(folder, cli: cli, task: task, project: project)
+                }
+            case .failed(let message):
+                Text("Không chạy nền được:").foregroundStyle(Theme.red)
+                commandText(message)
+            }
+        }
+        .font(.system(size: 12))
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.yellow.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.yellow.opacity(0.35)) }
+    }
+
+    private func send(code login: ClaudeLogin) {
+        login.submit(code: code)
+        code = ""
+    }
+
+    private func commandText(_ command: String) -> some View {
+        Text(command)
+            .font(.system(size: 11.5, design: .monospaced))
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// The task's commits, or the way to make the first one.
@@ -198,7 +390,7 @@ struct TaskChatSection: View {
         let state = model.state(of: chat)
         return HStack(spacing: 8) {
             TaskChatMark(app: chat.chatApp, state: state)
-            Text("\(chat.chatApp?.title ?? chat.app) · \(known?.title ?? "Chat")")
+            Text("\(chat.chatApp?.title ?? chat.app) · \(known.map(model.title) ?? "Chat")")
                 .lineLimit(1)
             Spacer(minLength: 8)
             Text(state.title).foregroundStyle(Theme.secondaryText)
@@ -218,14 +410,13 @@ struct TaskChatSection: View {
             ForEach(ChatApp.allCases, id: \.self) { app in
                 WorkMenuRow(title: app.title, icon: "bubble.left") {
                     choosingApp = false
-                    assign(app, useWorktree)
+                    model.setAssignment(
+                        TaskAssignment(app: app, inWorktree: assignment?.inWorktree ?? useWorktree),
+                        task: task, project: project
+                    )
                 }
             }
-            if worktree == nil {
-                Toggle("Làm trong worktree riêng", isOn: $useWorktree)
-                    .toggleStyle(.checkbox).font(.system(size: 12)).padding(.top, 6)
-            }
-            Text("Nội dung được điền sẵn, bạn tự bấm gửi.")
+            Text("Chưa mở app. Bấm “Thực thi” khi đã sẵn sàng.")
                 .font(.system(size: 11)).foregroundStyle(Theme.tertiaryText).padding(6)
         }
         .padding(6)
@@ -241,7 +432,7 @@ struct TaskChatSection: View {
                         .foregroundStyle(Theme.secondaryText).padding(8)
                 }
                 ForEach(Array(free)) { chat in
-                    WorkMenuRow(title: "\(chat.app.title) · \(chat.title)", icon: "bubble.left") {
+                    WorkMenuRow(title: "\(chat.app.title) · \(model.title(of: chat))", icon: "bubble.left") {
                         choosingChat = false
                         model.linkChat(chat, to: task, project: project)
                     }
@@ -298,19 +489,29 @@ struct TaskChatMark: View {
     /// Nil for an app this version does not know.
     let app: ChatApp?
     let state: TaskChatState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The app's own icon says it is at work by moving. With no icon to move,
+    /// or "reduce motion" on, a still star says it instead.
+    private var iconMoves: Bool { state == .working && app != nil && !reduceMotion }
 
     var body: some View {
         HStack(spacing: 3) {
             if let app {
-                ChatAppIcon(app: app, size: 16)
+                if iconMoves {
+                    BreathingChatIcon(app: app, size: 16)
+                } else {
+                    ChatAppIcon(app: app, size: 16)
+                }
             } else {
                 Image(systemName: "sparkle")
             }
             switch state {
             case .waiting: WaitingBadge(count: 1)
             case .working:
-                Image(systemName: "sparkle").foregroundStyle(Theme.chatBusy)
-                    .symbolEffect(.pulse)
+                if !iconMoves {
+                    Image(systemName: "sparkle").foregroundStyle(Theme.chatBusy)
+                }
             case .unread: Circle().fill(Theme.chatBusy).frame(width: 7, height: 7)
             case .idle: EmptyView()
             }

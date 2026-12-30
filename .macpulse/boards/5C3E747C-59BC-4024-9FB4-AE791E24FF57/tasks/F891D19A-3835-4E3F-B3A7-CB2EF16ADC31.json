@@ -1,0 +1,52 @@
+{
+  "assignee" : "",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
+  "created" : 820323937.058366,
+  "history" : [
+    {
+      "date" : 820323939.37694,
+      "id" : "F27E0182-97CA-4F90-ADFB-B4A5940594E2",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820323943.194837,
+      "id" : "64C47238-6A41-4809-A430-5B4BF5D6A229",
+      "text" : "Đổi tên thành “Tối ưu UX cho”"
+    },
+    {
+      "date" : 820323944.288686,
+      "id" : "2982BE1A-5BBF-4081-9BD0-0D7F47F8CE1C",
+      "text" : "Đổi tên thành “Tối ưu UX cho AI”"
+    },
+    {
+      "date" : 820323946.162184,
+      "id" : "B4F06101-D247-463A-B6D5-F68C20210A6E",
+      "text" : "Đổi tên thành “Tối ưu UX cho AI agent trong”"
+    },
+    {
+      "date" : 820323948.687413,
+      "id" : "F20FFD94-A7DE-43E1-8444-C065237FAEED",
+      "text" : "Đổi tên thành “Tối ưu UX cho AI agent”"
+    },
+    {
+      "date" : 820324286.312966,
+      "id" : "56EBA112-E231-4D16-9C8C-45E320CB4E4C",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820324707.316835,
+      "id" : "97450C8C-7E0E-4AC8-B690-B1974E2751A4",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820326622.892921,
+      "id" : "0D850898-F36B-40B3-AB87-F5677B156B30",
+      "text" : "Chuyển sang “Hoàn thành”"
+    }
+  ],
+  "id" : "F891D19A-3835-4E3F-B3A7-CB2EF16ADC31",
+  "notes" : "Hiện tại UX chưa tối ưu tôi cần update như sau:\n- Đổi tên cho luồng chat chỉ cần double click vào tên là tự chuyển tên thành text field, user nhập và nhấn enter hoặc click ra ngoài là tự đổi\n- Update button gim: user sẽ hover vào và button ghim xuất hiện phía trước thay cho logo thay vì ở phía sau\n- phần popup task: khi tôi đang mở task item mà đổi sang dự án khác và quay lại thì popup đã tắt và phải mở lại, nếu tối ưu nhất là mọi trạng thái ở dự án này khi đổi sang dự án khác và quay lại thì nên như cũ, không riêng gì popup công việc mà có thể nhiều chức năng khác",
+  "priority" : "normal",
+  "progress" : 100,
+  "title" : "Tối ưu UX cho AI agent"
+}

@@ -107,6 +107,13 @@ public actor CodexCatalog: ChatCatalog {
         return Dictionary(found.compactMap { $0 }) { first, _ in first }
     }
 
+    public func firstMessage(of id: String) -> String? {
+        // Only a real id goes into the query.
+        guard UUID(uuidString: id) != nil else { return nil }
+        let query = "SELECT substr(first_user_message, 1, \(FirstMessage.maxLength)) FROM threads WHERE id = '\(id)'"
+        return rows(query) { FirstMessage.text(of: [Self.text($0, 0)]) }.first
+    }
+
     public func busySessionIDs() -> Set<String> {
         let earliest = Date().addingTimeInterval(-Self.turnTimeout)
         var result: Set<String> = []
