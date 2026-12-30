@@ -1,6 +1,6 @@
 {
   "assignee" : "",
-  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820323937.058366,
   "history" : [
     {
@@ -37,10 +37,16 @@
       "date" : 820324707.316835,
       "id" : "97450C8C-7E0E-4AC8-B690-B1974E2751A4",
       "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820326622.892921,
+      "id" : "0D850898-F36B-40B3-AB87-F5677B156B30",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "F891D19A-3835-4E3F-B3A7-CB2EF16ADC31",
   "notes" : "Hiện tại UX chưa tối ưu tôi cần update như sau:\n- Đổi tên cho luồng chat chỉ cần double click vào tên là tự chuyển tên thành text field, user nhập và nhấn enter hoặc click ra ngoài là tự đổi\n- Update button gim: user sẽ hover vào và button ghim xuất hiện phía trước thay cho logo thay vì ở phía sau\n- phần popup task: khi tôi đang mở task item mà đổi sang dự án khác và quay lại thì popup đã tắt và phải mở lại, nếu tối ưu nhất là mọi trạng thái ở dự án này khi đổi sang dự án khác và quay lại thì nên như cũ, không riêng gì popup công việc mà có thể nhiều chức năng khác",
   "priority" : "normal",
+  "progress" : 100,
   "title" : "Tối ưu UX cho AI agent"
 }

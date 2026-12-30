@@ -1,0 +1,61 @@
+{
+  "assignee" : "",
+  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "created" : 820329999.792104,
+  "history" : [
+    {
+      "date" : 820330002.610317,
+      "id" : "71F84BC4-D01D-43AB-BB63-FF9194D0BEE3",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820330005.69556,
+      "id" : "9F2026A7-47C1-47C4-89C8-AFF0AF2BC81E",
+      "text" : "Đổi tên thành “Thêm phần”"
+    },
+    {
+      "date" : 820330007.95413,
+      "id" : "37FAF183-1D2B-421F-8FAB-2B9B548E4711",
+      "text" : "Đổi tên thành “Thêm phần document và”"
+    },
+    {
+      "date" : 820330009.011159,
+      "id" : "72BF6EDD-3DA6-4422-9684-03436956304F",
+      "text" : "Đổi tên thành “Thêm phần document và skill”"
+    },
+    {
+      "date" : 820330009.945267,
+      "id" : "93066506-03FA-4D8D-9275-9A938BE5B1A3",
+      "text" : "Đổi tên thành “Thêm phần document và skill để”"
+    },
+    {
+      "date" : 820330013.830902,
+      "id" : "9486AD03-C9FB-425B-A18A-D976115D6381",
+      "text" : "Đổi tên thành “Thêm phần document và skill để AI”"
+    },
+    {
+      "date" : 820330016.358157,
+      "id" : "BAAEF73C-F3FD-4DC2-95B8-F508112DC5BF",
+      "text" : "Đổi tên thành “Thêm phần document và skill để AI Agent tự tạo”"
+    },
+    {
+      "date" : 820330018.310234,
+      "id" : "F07CD145-1A6B-4B54-AB99-207501B2841C",
+      "text" : "Đổi tên thành “Thêm phần document và skill để AI Agent tự tạo task”"
+    },
+    {
+      "date" : 820330637.599323,
+      "id" : "E30222E2-6937-4ED5-ADA8-082826A121FE",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820331567.956307,
+      "id" : "91339979-6018-4D46-88C4-B463579BCC00",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    }
+  ],
+  "id" : "57C0F805-98BE-4FA6-8C4E-1AFC5AB9585C",
+  "notes" : "",
+  "priority" : "normal",
+  "title" : "Thêm phần document và skill để AI Agent tự tạo task"
+}

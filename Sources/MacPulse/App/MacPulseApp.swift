@@ -18,6 +18,10 @@ struct MacPulseApp: App {
             CommandGroup(after: .appInfo) {
                 Button("Kiểm tra cập nhật…") { AppUpdater.shared.checkForUpdates() }
                     .disabled(!AppUpdater.shared.isEnabled)
+                Toggle("Cài skill tạo công việc cho AI", isOn: Binding(
+                    get: { TaskSkillSetting.shared.isOn },
+                    set: { TaskSkillSetting.shared.set($0) }
+                ))
             }
             CommandGroup(after: .newItem) {
                 Button("Lưu") { ProjectsViewModel.shared.saveActiveFile() }
@@ -46,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         AppStateController.shared.start()
         AppUpdater.shared.start()
+        TaskSkillSetting.shared.start()
 
         #if DEBUG
         WindowSnapshot.install()

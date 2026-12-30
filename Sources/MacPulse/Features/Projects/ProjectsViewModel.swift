@@ -100,6 +100,9 @@ final class ProjectsViewModel {
     ))
     /// Which view the left column shows; each project keeps its own.
     private(set) var workBoards: WorkBoards?
+    var planDocuments: [PlanDocuments.Document] = []
+    /// The plan document each project shows in place of its board.
+    var openPlanDocuments: [UUID: String] = [:]
     let boardSync = BoardSyncModel()
     /// The chats of each project's tasks, as far as they have been read.
     var taskLinks: [UUID: TaskLinks] = [:]
@@ -146,8 +149,10 @@ final class ProjectsViewModel {
         if loadedBoardsID != id {
             loadedBoardsID = nil
             workBoards = nil
+            planDocuments = []
             boardsError = nil
         }
+        reloadPlan(project)
         let file = store.fileURL
         let result = await Task.detached(priority: .userInitiated) {
             Result { try Self.boardStore(project, projectsFile: file).load() }
@@ -161,6 +166,7 @@ final class ProjectsViewModel {
         // Files changed: a linked board may have something to send.
         boardSync.poke()
         guard sidebarMode == .boards, loadedBoardsID == project.id else { return }
+        reloadPlan(project)
         show(Result { try Self.boardStore(project, projectsFile: store.fileURL).load() }, of: project.id)
     }
 

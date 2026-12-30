@@ -268,6 +268,8 @@ struct ProjectsView: View {
                             title: "Đây là worktree của một công việc",
                             message: "Bảng công việc nằm ở tab dự án gốc."
                         )
+                    } else if model.sidebarMode == .boards, let path = model.planDocumentPath {
+                        planViewer(path, in: project)
                     } else if model.sidebarMode == .boards {
                         if let board = model.workBoards?.selected {
                             WorkBoardView(model: model, board: board)
@@ -376,6 +378,20 @@ struct ProjectsView: View {
                 title: "Chưa chọn file",
                 message: "Chọn một file ở cây thư mục để xem nội dung."
             )
+        }
+    }
+
+    /// A plan document in place of the board. It is an editor tab underneath,
+    /// so saving, drafts and outside changes work as for any file.
+    private func planViewer(_ path: String, in project: DevProject) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            EditorPathBar(model: model, project: project, path: path)
+            fileContent(path)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .id(path)
+        .task(id: path) {
+            if model.selectedFile != path { model.openFile(path) }
         }
     }
 
