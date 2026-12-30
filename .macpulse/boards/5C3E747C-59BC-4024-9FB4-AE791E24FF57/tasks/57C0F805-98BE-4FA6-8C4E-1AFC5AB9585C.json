@@ -1,6 +1,6 @@
 {
   "assignee" : "",
-  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820329999.792104,
   "history" : [
     {
@@ -52,10 +52,16 @@
       "date" : 820331567.956307,
       "id" : "91339979-6018-4D46-88C4-B463579BCC00",
       "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820331576.403899,
+      "id" : "3014A701-8914-48E5-9DC4-88E88E1F8087",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "57C0F805-98BE-4FA6-8C4E-1AFC5AB9585C",
   "notes" : "",
   "priority" : "normal",
+  "progress" : 100,
   "title" : "Thêm phần document và skill để AI Agent tự tạo task"
 }

@@ -103,6 +103,7 @@ final class ProjectsViewModel {
     var planDocuments: [PlanDocuments.Document] = []
     /// The plan document each project shows in place of its board.
     var openPlanDocuments: [UUID: String] = [:]
+    var planSections: [PlanFeatureSection] = []
     let boardSync = BoardSyncModel()
     /// The chats of each project's tasks, as far as they have been read.
     var taskLinks: [UUID: TaskLinks] = [:]
@@ -150,6 +151,7 @@ final class ProjectsViewModel {
             loadedBoardsID = nil
             workBoards = nil
             planDocuments = []
+            planSections = []
             boardsError = nil
         }
         reloadPlan(project)

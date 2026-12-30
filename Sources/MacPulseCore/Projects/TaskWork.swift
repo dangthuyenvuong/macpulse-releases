@@ -4,6 +4,11 @@ import Foundation
 public enum TaskPrompt {
     private static let mark = "[macpulse-task:"
 
+    /// Said in the prompt too: a project keeps the `AGENTS.md` it was first given.
+    /// The path is relative, so in a worktree the change goes in with the code.
+    static let planRule = "Xong task, nếu có .macpulse/plan/tinh-nang.md trong thư mục đang làm: "
+        + "chuyển tính năng vừa làm sang \"Đã có\", cùng lúc với code."
+
     /// The files are named by their full paths: an AI may work in a worktree,
     /// whose `.macpulse` is another copy. The mark comes early, where an app that
     /// keeps only the start of a message still has it.
@@ -12,13 +17,20 @@ public enum TaskPrompt {
     ) -> String {
         // A title can come from a server or someone else's repository.
         let title = card.title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let text = """
+        let features = (card.features ?? []).prefix(10).map {
+            String($0.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200))
+        }
+        var text = """
         Làm task "\(title.prefix(80))".
         \(mark)\(card.id.uuidString)]
         Đọc file: \(taskFile)
         Quy tắc: \(rules)
         Khi commit, thêm dòng: \(trailer(card.id))
+        \(planRule)
         """
+        if !features.isEmpty {
+            text += "\nTính năng của task: " + features.joined(separator: "; ")
+        }
         guard let worktree else { return text }
         return text + "\n" + """
         Làm trong worktree: \(worktree.path) (nhánh \(worktree.branch)). Chỉ sửa code ở đó.

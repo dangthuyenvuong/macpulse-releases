@@ -11,6 +11,11 @@ struct TaskWorkTests {
         let text = TaskPrompt.text(for: card, taskFile: "/w/a b/t.json", rules: "/w/AGENTS.md")
         #expect(text.hasPrefix(#"Làm task "/clear đăng nhập"."#))
         #expect(TaskPrompt.taskID(in: text) == card.id)
+        #expect(text.contains(TaskPrompt.planRule))
+        var featured = card
+        featured.features = ["Thông báo\nkhi xong"]
+        let asked = TaskPrompt.text(for: featured, taskFile: "/t.json", rules: "/AGENTS.md")
+        #expect(asked.contains("Tính năng của task: Thông báo khi xong"))
         #expect(TaskPrompt.taskID(in: "[macpulse-task:nope]") == nil)
         #expect(TaskPrompt.taskID(in: "hello") == nil)
 

@@ -1,0 +1,86 @@
+{
+  "assignee" : "",
+  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "created" : 820332048.0888,
+  "history" : [
+    {
+      "date" : 820332050.844859,
+      "id" : "67ED3051-5A21-41B5-BDD1-2A88B61B01AC",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820332052.432158,
+      "id" : "5498FBCD-20FE-4342-AB74-858D4C4A829F",
+      "text" : "Đổi tên thành “Tối ưu UI”"
+    },
+    {
+      "date" : 820332054.928284,
+      "id" : "AA2F4FAC-7905-4EA4-B5A7-78CC186E8528",
+      "text" : "Đổi tên thành “Tối ưu UI và”"
+    },
+    {
+      "date" : 820332056.158679,
+      "id" : "DD9F82C2-F37D-461B-A61C-0A5F882AE23E",
+      "text" : "Đổi tên thành “Tối ưu UI và phần”"
+    },
+    {
+      "date" : 820332056.974932,
+      "id" : "C1374EA2-0A4D-434E-9FB7-93543E0A4AE9",
+      "text" : "Đổi tên thành “Tối ưu UI và phần thêm”"
+    },
+    {
+      "date" : 820332059.54472,
+      "id" : "5771BE0E-B1E1-4653-901C-0FDE3EDE1E66",
+      "text" : "Đổi tên thành “Tối ưu UI và phần thêm nội dung cho”"
+    },
+    {
+      "date" : 820332060.350803,
+      "id" : "CD175289-6ED4-45C8-B13F-EE142BECE0A7",
+      "text" : "Đổi tên thành “Tối ưu UI và phần thêm nội dung cho mục”"
+    },
+    {
+      "date" : 820332061.457036,
+      "id" : "40C47B9A-6264-43BD-9CE3-51AE46290555",
+      "text" : "Đổi tên thành “Tối ưu UI và phần thêm nội dung cho mục tiêu /”"
+    },
+    {
+      "date" : 820332063.200452,
+      "id" : "96022E87-2C05-46EE-98B9-F1DA12820038",
+      "text" : "Đổi tên thành “Tối ưu UI và phần thêm nội dung cho mục tiêu / tính năng /”"
+    },
+    {
+      "date" : 820332064.95187,
+      "id" : "5972FF6E-82C4-4358-9951-E2844A8EDF70",
+      "text" : "Đổi tên thành “Tối ưu UI và phần thêm nội dung cho mục tiêu / tính năng / l”"
+    },
+    {
+      "date" : 820332065.826682,
+      "id" : "7F197E71-9830-4A59-97B4-EB05E5CE5DA4",
+      "text" : "Đổi tên thành “Tối ưu UI và phần thêm nội dung cho mục tiêu / tính năng / lộ”"
+    },
+    {
+      "date" : 820332072.237905,
+      "id" : "FAA3343D-2133-47E9-8890-BB455F0FC58F",
+      "text" : "Đổi tên thành “Tối ưu UI và phần thêm nội dung cho mục tiêu / tính năng / lộ trình”"
+    },
+    {
+      "date" : 820332074.884312,
+      "id" : "887DED43-8088-47C5-95B7-DA5984A6A576",
+      "text" : "Đổi tên thành “Tối ưu UI và phần thêm nội dung cho mục tiêu / tính năng”"
+    },
+    {
+      "date" : 820332099.760625,
+      "id" : "53D5E15A-4391-488A-8BDB-F9F8833DD8AF",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820332845.743071,
+      "id" : "B4B9D77D-C59B-4293-B1A4-E977746FEC28",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    }
+  ],
+  "id" : "74EBF68D-900C-40F8-A4BB-664FF601099A",
+  "notes" : "quy trình phát triển do AI thực hiện bây giờ đã có nhiều thay đổi, vì vậy phần mục tiêu và lộ trình thực sự không còn cần thiết nữa, vì vậy nên loại bỏ nó ra khỏi kế hoạch,  nên thêm 1 select trong quản lý task, user chọn các tính năng chưa làm hoặc chưa xong\n",
+  "priority" : "normal",
+  "title" : "Tối ưu UI và phần thêm nội dung cho mục tiêu / tính năng"
+}

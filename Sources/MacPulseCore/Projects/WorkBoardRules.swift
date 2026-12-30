@@ -11,7 +11,7 @@ enum WorkBoardRules {
     ## Cấu trúc
 
     ```
-    .macpulse/plan/*.md                       mục tiêu, tính năng, lộ trình
+    .macpulse/plan/*.md                       tính năng và tài liệu kế hoạch khác
     .macpulse/boards/index.json               thứ tự các bảng
     .macpulse/boards/<bảng>/board.json        tên bảng, các cột (id, name), thứ tự task
     .macpulse/boards/<bảng>/tasks/<id>.json   mỗi task một file
@@ -64,6 +64,10 @@ enum WorkBoardRules {
     3. Thêm vào `history` một mục
        `{ "id" : "<UUID mới>", "date" : <giây tính từ 2001-01-01 UTC>, "text" : "Chuyển sang “Kiểm tra lại”" }`.
     4. Nếu còn mục chưa làm được, giữ task ở "Cần làm" và nói rõ lý do.
+    5. Task đã xong mà có `.macpulse/plan/tinh-nang.md`: chuyển tính năng tương ứng
+       (trường `features` của task, nếu có) sang "Đã có", sửa cùng lúc với code
+       (trong thư mục đang làm, kể cả worktree). Task không phải tính năng thì bỏ qua.
+       Người dùng trả task lại thì sửa lại dòng đó.
 
     Giữ nguyên các trường khác và định dạng JSON. Đọc lại file ngay trước khi ghi,
     vì người dùng có thể đang sửa trong app.
@@ -95,6 +99,8 @@ enum WorkBoardRules {
     - `columnID` là id của cột "Cần làm" trong `board.json`.
     - `created` là số giây từ 2001-01-01 UTC: `$(( $(date +%s) - 978307200 ))`.
     - Việc con viết trong `notes` dạng `- [ ] …`.
+    - `features` (không bắt buộc): mảng chép nguyên văn các dòng tính năng chưa
+      xong trong `.macpulse/plan/tinh-nang.md` mà task này làm, bỏ dấu `- ` đầu dòng.
     - Thêm `id` vào cuối `taskOrder` của `board.json` (đọc lại file ngay trước khi ghi).
     - Ghi xong kiểm tra từng file: `plutil -convert json -o /dev/null <file>`.
     """#

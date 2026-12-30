@@ -48,6 +48,8 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
     public var history: [Entry]?
     public var timerStarted: Date?
     public var trackedSeconds: Int?
+    /// The lines of `.macpulse/plan/tinh-nang.md` this task works on.
+    public var features: [String]?
 
     public init(columnID: UUID) {
         self.init(id: UUID(), columnID: columnID)
@@ -106,6 +108,7 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
         card.notes = notes
         card.assignee = assignee
         card.priority = priority
+        card.features = features
         card.checklist = checklist?.map { ChecklistItem($0.text) }
         return card
     }
@@ -119,7 +122,7 @@ public struct WorkCard: Identifiable, Codable, Sendable, Equatable {
         }
         take(\.columnID); take(\.title); take(\.notes); take(\.assignee); take(\.priority)
         take(\.start); take(\.due); take(\.progress); take(\.checklist); take(\.pinned)
-        take(\.archived); take(\.comments); take(\.timerStarted); take(\.trackedSeconds)
+        take(\.archived); take(\.comments); take(\.timerStarted); take(\.trackedSeconds); take(\.features)
         card.history = new.history
         return card
     }

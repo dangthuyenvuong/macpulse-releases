@@ -299,6 +299,12 @@ struct WorkCardEditor: View {
                 }
                 .labelsHidden().fixedSize()
             }
+            FeatureRow(model: model, projectID: projectID, features: $card.features) { feature in
+                // A new task for a feature is named after it until told otherwise.
+                if stored == nil, card.title.isEmpty { card.title = feature }
+            } row: { content in
+                row("Tính năng", "sparkles") { content }
+            }
         }
         .font(.system(size: 13))
     }

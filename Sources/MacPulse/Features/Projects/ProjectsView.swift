@@ -385,9 +385,13 @@ struct ProjectsView: View {
     /// so saving, drafts and outside changes work as for any file.
     private func planViewer(_ path: String, in project: DevProject) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            EditorPathBar(model: model, project: project, path: path)
-            fileContent(path)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if model.planDocuments.first?.url.path == path {
+                PlanFeatureList(model: model).id(project.id)
+            } else {
+                EditorPathBar(model: model, project: project, path: path)
+                fileContent(path)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .id(path)
         .task(id: path) {

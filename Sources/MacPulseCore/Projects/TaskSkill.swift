@@ -7,7 +7,7 @@ public struct TaskSkill: Sendable {
     public static let name = "macpulse-tasks"
     /// Raise with every change to `text`, so an older copy of the app running
     /// beside a newer one does not put the old text back.
-    static let version = 2
+    static let version = 4
 
     private struct Record: Codable {
         var enabled = true
@@ -95,7 +95,7 @@ public struct TaskSkill: Sendable {
     private static let head = #"""
     ---
     name: macpulse-tasks
-    description: Quản lý mục tiêu, tính năng, lộ trình và tạo task trên bảng công việc MacPulse (thư mục .macpulse) của dự án. Dùng khi người dùng muốn tạo công việc, task, việc cần làm, lên kế hoạch, hỏi làm gì tiếp theo, đặt mục tiêu, roadmap, hoặc "create tasks", "plan the work", "what next".
+    description: Quản lý danh sách tính năng và tạo task trên bảng công việc MacPulse (thư mục .macpulse) của dự án. Dùng khi người dùng muốn tạo công việc, task, việc cần làm, lên kế hoạch, hỏi làm gì tiếp theo, ghi tính năng muốn thêm, hoặc "create tasks", "plan the work", "what next".
     ---
 
     <!-- MacPulse cài và cập nhật file này. Sửa nó thì MacPulse giữ nguyên bản của bạn. -->
@@ -139,21 +139,19 @@ public struct TaskSkill: Sendable {
     ## Kế hoạch của dự án
 
     `.macpulse/plan/` chứa tài liệu Markdown người dùng xem và sửa ngay trong app,
-    mục "Kế hoạch" cạnh bảng công việc: `muc-tieu.md` (mục tiêu, quyết định đã
-    chốt), `tinh-nang.md` (tính năng đã có, đang làm, muốn thêm), `lo-trinh.md`
-    (các giai đoạn), và file `.md` khác nếu cần thêm.
+    mục "Kế hoạch" cạnh bảng công việc: `tinh-nang.md` (tính năng đã có, đang làm,
+    muốn thêm, mỗi tính năng một dòng `- `), và file `.md` khác nếu cần thêm.
 
-    - Đọc chúng trước khi đề xuất việc.
-    - Khi mục tiêu, tính năng hay lộ trình thay đổi, cập nhật file tương ứng (tạo
-      nếu chưa có) và nói cho người dùng biết đã đổi gì. Đọc lại ngay trước khi
-      ghi; chỉ sửa phần liên quan, không xóa điều người dùng viết.
-    - Không tự đổi mục tiêu hay quyết định đã chốt: đề xuất rồi chờ đồng ý.
+    - Đọc nó trước khi đề xuất việc.
+    - Làm xong một task là tính năng thì chuyển nó sang "Đã có", cùng lúc với code.
+    - Khi tính năng thay đổi, cập nhật file (tạo nếu chưa có) và nói cho người
+      dùng biết đã đổi gì. Đọc lại ngay trước khi ghi; chỉ sửa phần liên quan,
+      không xóa điều người dùng viết.
+    - Task làm một tính năng trong danh sách thì ghi dòng đó vào `features` của task.
 
-    Khi người dùng chỉ biết mục tiêu, chưa biết làm gì tiếp: xem hiện trạng dự
-    án, hỏi vài câu ngắn có kèm lựa chọn, đề xuất lộ trình, ghi vào các file trên
-    khi họ đồng ý, rồi chỉ tạo task cho giai đoạn đầu. Điều chưa rõ thành task tìm
-    hiểu. Khi họ hỏi "tiếp theo làm gì", so bảng công việc với lộ trình rồi đề
-    xuất đợt kế.
+    Khi người dùng hỏi "tiếp theo làm gì": xem hiện trạng dự án, so bảng công việc
+    với các tính năng chưa xong, hỏi vài câu ngắn có kèm lựa chọn rồi đề xuất đợt
+    kế. Điều chưa rõ thành task tìm hiểu.
 
     ## 2. Lên danh sách
 
