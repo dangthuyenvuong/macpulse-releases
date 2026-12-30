@@ -5,8 +5,6 @@ import SwiftUI
 struct WorkColumnSettings: View {
     let column: WorkBoard.Column
     let canDelete: Bool
-    /// Renaming and deleting happen on space-erp.
-    var locked = false
     let edit: ((inout WorkBoard.Column) -> Void) -> Void
     let onRename: () -> Void
     let onArchiveAll: () -> Void
@@ -15,13 +13,11 @@ struct WorkColumnSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             group {
-                if !locked { WorkMenuRow(title: "Đổi tên cột", icon: "pencil", action: onRename) }
+                WorkMenuRow(title: "Đổi tên cột", icon: "pencil", action: onRename)
                 WorkMenuRow(title: "Lưu trữ tất cả thẻ", icon: "archivebox", action: onArchiveAll)
-                if !locked {
-                    WorkMenuRow(title: "Xóa cột", icon: "trash", tint: Theme.red, action: onDelete)
-                        .disabled(!canDelete)
-                        .opacity(canDelete ? 1 : 0.4)
-                }
+                WorkMenuRow(title: "Xóa cột", icon: "trash", tint: Theme.red, action: onDelete)
+                    .disabled(!canDelete)
+                    .opacity(canDelete ? 1 : 0.4)
             }
             Divider()
             group("Màu cột") {

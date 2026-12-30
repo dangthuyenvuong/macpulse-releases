@@ -81,6 +81,9 @@ public struct AppState: Codable, Equatable, Sendable {
         public var names: [String: String]?
         /// The Claude Code chat each running terminal resumed, keyed like `names`.
         public var claudeSessions: [String: String]?
+        /// Flutter terminals by host UUID, and whether the CLI advertised hot reload.
+        public var flutterSessions: [String: Bool]?
+        public var flutterRestartReady: Set<String>?
 
         public init(sessions: [Terminal], activeIndex: Int?, isVisible: Bool, nextNumber: Int) {
             self.sessions = sessions
@@ -134,7 +137,6 @@ public struct AppState: Codable, Equatable, Sendable {
     /// The page each pinned website was on, keyed by its UUID string.
     public var websitePages: [String: URL]?
     /// The space-erp server boards are linked from, when not the usual one.
-    public var syncServer: URL?
 
     public init() {}
 }

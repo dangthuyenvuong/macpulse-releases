@@ -37,6 +37,20 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private let shellName: String
     /// The run button that opened this terminal.
     @ObservationIgnored let runItemID: String?
+    @ObservationIgnored var launchFile: String?
+    /// nil for other terminals, false while building or when hot reload is unavailable.
+    var flutterReady: Bool?
+    @ObservationIgnored private var flutterOutput = Data()
+
+    var restartReady = false
+
+    func sendFlutter(_ action: FlutterAction) {
+        guard flutterReady != nil, !isAwaitingClose, hasRunningCommand,
+              action == .restart ? restartReady : flutterReady == true else { return }
+        // Flutter reads single keystrokes in raw mode. Do not submit a shell line.
+        TerminalConnection.shared.input(id, action.input)
+    }
+
     /// 0 until the host has started the shell.
     @ObservationIgnored private var shellPid: pid_t = 0
     /// A task terminal with nothing left running, which ⌃C now closes.
@@ -153,6 +167,14 @@ final class TerminalSession: Identifiable {
         group = appearance.group
     }
 
+    /// Tasks can share dependencies by title. Editor files with the same
+    /// basename must keep separate terminals, even within the same root.
+    func matchesRun(_ itemID: String, title: String) -> Bool {
+        guard let runItemID, taskName == title else { return false }
+        if itemID.hasPrefix("file:") || runItemID.hasPrefix("file:") { return itemID == runItemID }
+        return true
+    }
+
     var title: String { customName ?? defaultTitle }
 
     /// A task keeps its name; a plain terminal takes the running program's.
@@ -177,6 +199,13 @@ final class TerminalSession: Identifiable {
     func started(pid: pid_t) { shellPid = pid }
 
     func receive(_ data: Data, isReplay: Bool) {
+        // Wait for Flutter itself, not a pre-launch task or device selection prompt.
+        if flutterReady != nil && (flutterReady == false || !restartReady) {
+            flutterOutput.append(data)
+            if FlutterAction.reload.advertised(in: flutterOutput) { flutterReady = true }
+            if FlutterAction.restart.advertised(in: flutterOutput) { restartReady = true }
+            flutterOutput = flutterReady == true && restartReady ? Data() : Data(flutterOutput.suffix(16))
+        }
         guard isReplay else { return view.feed(byteArray: [UInt8](data)[...]) }
         // Old output asks the terminal questions that were answered at the
         // time; answering again would type into the shell.

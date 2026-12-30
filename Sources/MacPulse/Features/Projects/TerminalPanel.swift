@@ -323,7 +323,7 @@ struct TerminalChips: View {
         let terminals = model.terminals(for: project.id)
 
         HStack(spacing: terminals.isVisible ? 2 : 6) {
-            ForEach(terminals.sessions) { session in
+            ForEach(terminals.sessions.filter { $0.flutterReady == nil }) { session in
                 TerminalChip(
                     session: session,
                     isSelected: terminals.isVisible && session.id == terminals.activeID,

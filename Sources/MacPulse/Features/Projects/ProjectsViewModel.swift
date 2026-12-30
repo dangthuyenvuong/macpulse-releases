@@ -159,15 +159,22 @@ final class ProjectsViewModel {
         }.value
         guard !Task.isCancelled, list.selectedID == id else { return }
         show(result, of: id)
+        boardSync.start(self, project: id)
     }
 
     /// Picks up changes made outside, such as by git.
     private func reloadBoards(_ project: DevProject) {
-        // Files changed: a linked board may have something to send.
-        boardSync.poke()
-        guard sidebarMode == .boards, loadedBoardsID == project.id else { return }
+        guard loadedBoardsID == project.id else { return }
         reloadPlan(project)
+        let before = workBoards?.boards ?? []
         show(Result { try Self.boardStore(project, projectsFile: store.fileURL).load() }, of: project.id)
+        boardSync.poke(project: project.id, boards: changedBoards(from: before, to: workBoards?.boards ?? []))
+    }
+
+    private func changedBoards(from before: [WorkBoard], to after: [WorkBoard]) -> Set<UUID> {
+        let prior = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let current = Dictionary(after.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return Set(prior.keys).union(current.keys).filter { prior[$0] != current[$0] }
     }
 
     private func show(_ result: Result<WorkBoards?, any Error>, of id: UUID) {
@@ -193,16 +200,32 @@ final class ProjectsViewModel {
         return updateBoards(of: id, fallback: current, change) != nil
     }
 
+    func deleteBoard(_ board: UUID) {
+        guard let project = selectedProject, let store = boardStore(of: project.id) else { return }
+        do {
+            if let key = store.syncProjectKey(board: board) {
+                try store.recordBoardDeletion(board, key: key)
+            }
+            if !updateBoards({ $0.remove(board) }) {
+                try store.recordBoardDeletion(board, key: nil)
+            }
+        } catch {
+            errorMessage = "Không ghi được yêu cầu xóa bảng: \(error.localizedDescription)"
+        }
+    }
+
     /// The task window outlives a switch to another project, so it names its own.
     func updateBoards(of id: UUID, fallback: WorkBoards, _ change: (inout WorkBoards) -> Void) -> WorkBoards? {
         guard let project = list.known.first(where: { $0.id == id }) else { return nil }
         do {
+            var changed = Set<UUID>()
             var deleted: Set<UUID> = []
             let result = try Self.boardStore(project, projectsFile: store.fileURL)
-                .update(fallback: loadedBoards(of: id) ?? fallback) { data in
-                    let before = Set(data.boards.flatMap(\.cards).map(\.id))
-                    change(&data)
-                    deleted = before.subtracting(data.boards.flatMap(\.cards).map(\.id))
+                .update(fallback: loadedBoards(of: id) ?? fallback) { boards in
+                    let before = boards.boards
+                    change(&boards)
+                    changed = changedBoards(from: before, to: boards.boards)
+                    deleted = Set(before.flatMap(\.cards).map(\.id)).subtracting(boards.boards.flatMap(\.cards).map(\.id))
                 }
             // The chats of a deleted task are free to be given another.
             if deleted.contains(where: { !links(of: id).chats(of: $0).isEmpty }) {
@@ -212,7 +235,7 @@ final class ProjectsViewModel {
                 workBoards = result.boards
                 boardsAreSaved = result.isSaved
             }
-            boardSync.poke()
+            boardSync.poke(project: id, boards: changed)
             return result.boards
         } catch {
             errorMessage = "Không lưu được bảng công việc: \(error.localizedDescription)"
@@ -350,7 +373,7 @@ final class ProjectsViewModel {
     /// The chats working or lately finished, of every project.
     var chatActivity: [ChatApp: [ChatActivity]] = [:]
     /// Whether the Projects screen is the one shown.
-    @ObservationIgnored var isOnScreen = false
+    var isOnScreen = false
 
     func markTrackingStart() {
         list.chatSeenSince = Date()
@@ -446,6 +469,8 @@ final class ProjectsViewModel {
             for info in infos.sorted(by: { $0.metadata.number < $1.metadata.number }) {
                 let session = TerminalSession(attachingTo: info)
                 session.rename(saved?.names?[info.id.uuidString] ?? "")
+                session.flutterReady = saved?.flutterSessions?[info.id.uuidString]
+                session.restartReady = session.flutterReady != nil && saved?.flutterRestartReady?.contains(info.id.uuidString) == true
                 session.claudeSessionID = saved?.claudeSessions?[info.id.uuidString]
                 watchClose(of: session, in: projectID)
                 state.sessions.append(session)
@@ -528,6 +553,10 @@ final class ProjectsViewModel {
         saved.names = Dictionary(uniqueKeysWithValues: live.compactMap { session in
             session.customName.map { (session.id.uuidString, $0) }
         })
+        saved.flutterSessions = Dictionary(uniqueKeysWithValues: live.compactMap { session in
+            session.flutterReady.map { (session.id.uuidString, $0) }
+        })
+        saved.flutterRestartReady = Set(live.filter { $0.restartReady }.map { $0.id.uuidString })
         saved.claudeSessions = Dictionary(uniqueKeysWithValues: live.compactMap { session in
             session.claudeSessionID.map { (session.id.uuidString, $0) }
         })
@@ -760,6 +789,7 @@ final class ProjectsViewModel {
         list.remove(id)
         DatabaseConnectionWindow.close(ifFor: id)
         WorkCardWindow.close(ifFor: id)
+        boardSync.stop(id)
         expanded[id] = nil
         let closed = editors.removeValue(forKey: id)?.paths ?? []
         release(closed)
@@ -1236,6 +1266,70 @@ final class ProjectsViewModel {
         }
     }
 
+    private func saveBeforeRun(_ file: String) -> Bool {
+        guard isDirty(file) else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Lưu “\(URL(fileURLWithPath: file).lastPathComponent)” trước khi chạy?"
+        alert.addButton(withTitle: "Lưu và chạy")
+        alert.addButton(withTitle: "Hủy").keyEquivalent = "\u{1b}"
+        return alert.runModal() == .alertFirstButtonReturn && save(file)
+    }
+
+    func flutterAction(_ action: FlutterAction, _ session: TerminalSession) {
+        guard action == .restart ? session.restartReady : session.flutterReady == true else { return }
+        if let file = activeFilePath, file.hasSuffix(".dart"), isDirty(file), !save(file) { return }
+        session.sendFlutter(action)
+    }
+
+    func runAndDebug() {
+        guard let project = selectedProject else { return }
+        let file = activeFilePath
+        if let file, !saveBeforeRun(file) { return }
+        let roots = folders(of: project)
+        let candidates = file.flatMap { root(of: $0, in: project) }.map { [$0] } ?? roots
+        do {
+            var choices: [RunItem] = []
+            for folder in candidates {
+                let config = loadConfigurations(folder.path, in: project)
+                for var item in try config.launchItems() {
+                    if project.isWorkspace { item.folder = folder.path }
+                    choices.append(item)
+                }
+            }
+            if !choices.isEmpty {
+                guard let item = chooseLaunch(choices, in: project) else { return }
+                run(item, in: project)
+                return
+            }
+            guard let file, let folder = root(of: file, in: project) else {
+                throw RunConfigurationError.invalidFile
+            }
+            let command = try loadConfigurations(folder.path, in: project).fileCommand(file)
+            prefersTerminal = true
+            open([command], itemID: "file:" + file, folder: project.isWorkspace ? folder.path : nil, in: project)
+        } catch {
+            TerminalConfirmation.cannotRun("Run and Debug", reason: error.localizedDescription)
+        }
+    }
+
+    private func chooseLaunch(_ choices: [RunItem], in project: DevProject) -> RunItem? {
+        guard choices.count > 1 else { return choices.first }
+        let alert = NSAlert()
+        alert.messageText = "Chọn cấu hình chạy"
+        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 26))
+        for item in choices {
+            picker.menu?.addItem(withTitle: terminalTitle(item.name, folder: item.folder, in: project),
+                                 action: nil, keyEquivalent: "")
+        }
+        picker.selectItem(at: 0)
+        alert.accessoryView = picker
+        alert.addButton(withTitle: "Chạy")
+        alert.addButton(withTitle: "Hủy").keyEquivalent = "\u{1b}"
+        guard alert.runModal() == .alertFirstButtonReturn, choices.indices.contains(picker.indexOfSelectedItem)
+        else { return nil }
+        return choices[picker.indexOfSelectedItem]
+    }
+
     /// Runs a task or launch configuration, each command in a new terminal of its name.
     func run(_ item: RunItem, in project: DevProject) {
         guard let home = item.folder ?? directory(of: project) else { return }
@@ -1243,6 +1337,10 @@ final class ProjectsViewModel {
             // Read again, so an edit made a moment ago counts.
             let commands = try loadConfigurations(home, in: project)
                 .commands(for: item, activeFile: activeFilePath)
+            if item.kind == .launch {
+                guard !commands.isEmpty else { throw RunConfigurationError.invalidLaunch }
+                prefersTerminal = true
+            }
             open(commands, itemID: item.id, folder: item.folder, in: project)
         } catch {
             TerminalConfirmation.cannotRun(item.name, reason: error.localizedDescription)
@@ -1331,7 +1429,7 @@ final class ProjectsViewModel {
             }
             let title = terminalTitle(command.name, folder: project.isWorkspace ? folder.path : nil, in: project)
             if let existing = terminals(for: project.id).sessions.first(where: {
-                $0.runItemID != nil && $0.taskName == title
+                $0.matchesRun(itemID, title: title)
             }) {
                 if existing.hasRunningCommand { return showTerminal(existing.id, in: project.id) }
                 closeTerminal(existing.id, in: project.id)
@@ -1382,14 +1480,14 @@ final class ProjectsViewModel {
             }
             let title = terminalTitle(command.name, folder: folder, in: project)
             let existing = terminals(for: project.id).sessions.first {
-                $0.runItemID != nil && $0.taskName == title
+                $0.matchesRun(itemID, title: title)
             }
             // A part that is already running, such as the server, is not started
             // twice; a finished one gives up its terminal to the new run.
             if let existing {
                 if existing.hasRunningCommand {
                     terminalsByProject[project.id]?.activeID = existing.id
-                    terminalsByProject[project.id]?.isVisible = true
+                    terminalsByProject[project.id]?.isVisible = existing.flutterReady == nil
                     continue
                 }
                 closeTerminal(existing.id, in: project.id)
@@ -1425,15 +1523,31 @@ final class ProjectsViewModel {
         state.nextNumber += 1
         state.sessions.append(session)
         state.activeID = session.id
-        state.isVisible = true
+        session.flutterReady = command.isFlutter ? false : nil
+        state.isVisible = !command.isFlutter
         terminalsByProject[project.id] = state
         watchClose(of: session, in: project.id)
+        session.launchFile = activeFilePath
         session.run(prepare(script, session.id))
     }
 
     /// Stops the task in this terminal and runs it again from its file.
     func restart(_ session: TerminalSession, in project: DevProject) {
         guard let itemID = session.runItemID else { return }
+        if itemID.hasPrefix("file:") {
+            let path = String(itemID.dropFirst("file:".count))
+            do {
+                guard let folder = root(of: path, in: project) else { throw RunConfigurationError.invalidFile }
+                let command = try loadConfigurations(folder.path, in: project).fileCommand(path)
+                guard saveBeforeRun(path) else { return }
+                closeTerminal(session.id, in: project.id)
+                let title = terminalTitle(command.name, folder: project.isWorkspace ? folder.path : nil, in: project)
+                start(command, title: title, itemID: itemID, in: project)
+            } catch {
+                TerminalConfirmation.cannotRun(session.title, reason: error.localizedDescription)
+            }
+            return
+        }
         for folder in folders(of: project) {
             let configurations = loadConfigurations(folder.path, in: project)
             if let button = configurations.buttons.first(where: { buttonItemID($0, in: folder) == itemID }) {
@@ -1450,7 +1564,9 @@ final class ProjectsViewModel {
                 item.folder = prefix
                 return item.id == itemID
             }) {
-                commands = (try? configurations.commands(for: item, activeFile: activeFilePath)) ?? []
+                let file = item.kind == .launch ? session.launchFile ?? activeFilePath : activeFilePath
+                if item.kind == .launch, let file, !saveBeforeRun(file) { return }
+                commands = (try? configurations.commands(for: item, activeFile: file)) ?? []
             } else {
                 continue
             }
@@ -1461,6 +1577,7 @@ final class ProjectsViewModel {
             let customName = session.customName
             closeTerminal(session.id, in: project.id)
             start(command, title: title, itemID: itemID, in: project)
+            terminals(for: project.id).active?.launchFile = session.launchFile
             terminals(for: project.id).active?.rename(customName ?? "")
             return
         }

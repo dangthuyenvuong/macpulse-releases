@@ -2,25 +2,18 @@ import Foundation
 import MacPulseCore
 import Observation
 
-/// Keeps every linked board of the open projects in step with space-erp, whether
-/// or not the board is on screen.
+/// Discovers and syncs MacPulse boards using the first workspace folder's origin.
 @MainActor
 @Observable
 final class BoardSyncModel {
     enum Status: Equatable {
-        case syncing
-        case synced(Date)
-        case offline
-        /// A link that came with the project to an unusual server: asked first.
-        case needsConsent(host: String)
-        case failed(String)
+        case syncing, synced(Date), offline, failed(String)
 
         var text: String {
             switch self {
             case .syncing: "Đang đồng bộ…"
             case .synced(let date): "Đã đồng bộ lúc \(date.formatted(date: .omitted, time: .shortened))"
             case .offline: "Ngoại tuyến, sẽ đồng bộ khi có mạng"
-            case .needsConsent(let host): "Chưa bật đồng bộ với \(host)"
             case .failed(let message): message
             }
         }
@@ -30,191 +23,269 @@ final class BoardSyncModel {
             case .syncing: "arrow.triangle.2.circlepath"
             case .synced: "checkmark.icloud"
             case .offline: "icloud.slash"
-            case .needsConsent, .failed: "exclamationmark.icloud"
+            case .failed: "exclamationmark.icloud"
             }
         }
 
         var needsAttention: Bool {
-            switch self {
-            case .needsConsent, .failed: true
-            case .syncing, .synced, .offline: false
-            }
+            if case .failed = self { return true }
+            return false
         }
     }
 
-    /// By board id; a board that is not linked has none.
     private(set) var statuses: [UUID: Status] = [:]
+    private(set) var projectStatuses: [UUID: Status] = [:]
+    @MainActor
+    private final class Session {
+        let store: WorkBoardStore
+        let observer = UUID()
+        let (requests, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        var initialRequested = false
+        var full = false
+        var boards = Set<UUID>()
+        var worker: Task<Void, Never>?
+        var events: Task<Void, Never>?
 
-    private struct Target: Equatable {
-        var project: UUID
-        var store: WorkBoardStore
-        var link: BoardLink
+        init(store: WorkBoardStore) { self.store = store }
+
+        func request() {
+            initialRequested = true
+            full = true
+            wake.yield()
+        }
+
+        func request(_ ids: Set<UUID>) {
+            guard !ids.isEmpty else { return }
+            boards.formUnion(ids)
+            if initialRequested { wake.yield() }
+        }
+
+        func stop() {
+            worker?.cancel()
+            events?.cancel()
+            wake.finish()
+        }
     }
 
-    private struct Worker {
-        var target: Target
-        var task: Task<Void, Never>
-    }
-
-    @ObservationIgnored private var workers: [UUID: Worker] = [:]
-    /// Boards with a change to send or to fetch.
-    @ObservationIgnored private var dirty: Set<UUID> = []
-    @ObservationIgnored private var consented: Set<UUID> = []
-    @ObservationIgnored private var watcher: Task<Void, Never>?
+    @ObservationIgnored private var sessions: [UUID: Session] = [:]
     @ObservationIgnored private weak var model: ProjectsViewModel?
 
-    func start(_ model: ProjectsViewModel) {
-        guard watcher == nil else { return }
-        self.model = model
-        watcher = Task { [weak self] in
-            while !Task.isCancelled {
-                self?.watch()
-                try? await Task.sleep(for: .seconds(5))
-            }
-        }
+    private var server: URL {
         #if DEBUG
-        linkFromEnvironment()
+        if let raw = ProcessInfo.processInfo.environment["MACPULSE_BOARD_SERVER"],
+           ProcessInfo.processInfo.environment["MACPULSE_PROJECTS_FILE"] != nil,
+           let url = URL(string: raw), BoardLink.allows(url) { return url }
         #endif
+        return BoardLink.defaultServer
     }
 
-    #if DEBUG
-    private func linkFromEnvironment() {
-        let environment = ProcessInfo.processInfo.environment
-        guard let code = environment["MACPULSE_BOARD_LINK"],
-              let server = environment["MACPULSE_BOARD_SERVER"].flatMap(URL.init(string:)),
-              let project = model?.selectedProject?.id else { return }
-        Task {
-            try? await Task.sleep(for: .seconds(1))
-            do {
-                try await link(code: code, server: server, project: project)
-                AppStateController.shared.state.syncServer = server
-                print("board linked")
-            } catch {
-                print("board link failed: \(error.localizedDescription)")
-            }
-        }
-    }
-    #endif
-
-    func isLinked(_ board: UUID) -> Bool { statuses[board] != nil }
-
-    /// Something changed here; `nil` for any board.
-    func poke(_ board: UUID? = nil) {
-        if let board { dirty.insert(board) } else { dirty.formUnion(workers.keys) }
-    }
-
-    func allow(_ board: UUID) {
-        consented.insert(board)
-        stop(board)
-        watch()
-    }
-
-    /// Looks for boards that became linked or stopped being, also by git.
-    func watch() {
-        guard let model else { return }
-        var found: [UUID: Target] = [:]
-        for project in model.projects {
-            guard let store = model.boardStore(of: project.id) else { continue }
-            for board in store.linkedBoards() where found[board] == nil {
-                if let link = store.link(board: board) {
-                    found[board] = Target(project: project.id, store: store, link: link)
-                }
-            }
-        }
-        for (board, worker) in workers where found[board] != worker.target { stop(board) }
-        for (board, target) in found where workers[board] == nil {
-            guard target.link.isDefaultServer || consented.contains(board)
-                    || target.store.hasSynced(board: board, link: target.link) else {
-                statuses[board] = .needsConsent(host: target.link.server.host() ?? target.link.server.absoluteString)
-                continue
-            }
-            workers[board] = Worker(target: target, task: Task { [weak self] in await self?.run(board, target) })
-        }
-        for board in statuses.keys where found[board] == nil { statuses[board] = nil }
-    }
-
-    private func stop(_ board: UUID) {
-        workers.removeValue(forKey: board)?.task.cancel()
-        statuses[board] = nil
-    }
-
-    private func run(_ board: UUID, _ target: Target) async {
-        let client: SyncClient
-        do {
-            client = try SyncClient(link: target.link)
-        } catch {
-            statuses[board] = .failed(error.localizedDescription)
+    func start(_ model: ProjectsViewModel, project: UUID) {
+        guard let store = model.boardStore(of: project) else {
+            stop(project)
             return
         }
-        statuses[board] = .syncing
-        dirty.insert(board)
-
-        let changed: @Sendable () async -> Void = { [weak self] in await self?.poke(board) }
-        let live = Task {
-            while !Task.isCancelled {
-                try? await client.listen(changed: changed)
-                try? await Task.sleep(for: .seconds(10))
+        if sessions[project]?.store == store { return }
+        stop(project)
+        self.model = model
+        let session = Session(store: store)
+        sessions[project] = session
+        session.worker = Task { [weak self, weak session] in
+            guard let session, !Task.isCancelled else { return }
+            do {
+                try store.retireERPLinks()
+            } catch {
+                self?.projectStatuses[project] = .failed(error.localizedDescription)
+                return
             }
-        }
-        defer { live.cancel() }
-
-        let sync = BoardSync(store: target.store, board: board, link: target.link, server: client)
-        var waited = 0
-        while !Task.isCancelled {
-            // Changes made outside the app are only found by looking.
-            if dirty.contains(board) || waited >= 30 {
-                // Edits arrive one keystroke at a time.
-                try? await Task.sleep(for: .seconds(1))
-                if Task.isCancelled { return }
-                dirty.remove(board)
-                waited = 0
+            let root = store.folder.deletingLastPathComponent().deletingLastPathComponent().path
+            let key = await Task.detached(priority: .utility) { ProjectSyncKey.read(in: root) }.value
+            guard !Task.isCancelled else { return }
+            guard let key, let catalog = self?.client(projectKey: key, session: session) else {
+                self?.stop(project)
+                return
+            }
+            self?.observe(catalog, session: session)
+            for await _ in session.requests {
+                guard let self, !Task.isCancelled else { return }
+                let full = session.full
+                let boards = session.boards
+                session.full = false
+                session.boards.removeAll()
                 do {
-                    let outcome = try await sync.run()
-                    if Task.isCancelled { return }
-                    statuses[board] = outcome.problems.isEmpty
-                        ? .synced(Date()) : .failed("Chưa gửi được: \(outcome.problems.joined(separator: "; "))")
-                    if outcome.changedLocally { model?.boardsChanged(of: target.project) }
-                } catch SyncError.unreachable {
-                    statuses[board] = .offline
-                } catch SyncError.unauthorized {
-                    statuses[board] = .failed("Khóa liên kết không còn hiệu lực. Hủy liên kết rồi liên kết lại.")
-                    return
+                    try check(project, store)
+                    if full {
+                        try await syncProject(project, session: session, key: key, catalog: catalog, pending: boards)
+                    } else {
+                        for id in boards { try await syncBoard(id, project: project, session: session, key: key) }
+                    }
+                    projectStatuses[project] = .synced(Date())
                 } catch is CancellationError {
                     return
+                } catch SyncError.unreachable {
+                    projectStatuses[project] = .offline
+                    for id in boards { statuses[id] = .offline }
+                    if full { session.request() }
+                    session.request(boards)
+                    try? await Task.sleep(for: .seconds(5))
                 } catch {
-                    statuses[board] = .failed(error.localizedDescription)
+                    projectStatuses[project] = .failed(error.localizedDescription)
                 }
             }
-            try? await Task.sleep(for: .seconds(1))
-            waited += 1
         }
     }
 
-    // MARK: - Linking
-
-    /// Trades a code for a key and adds the board it opens to the project.
-    func link(code: String, server: URL, project: UUID) async throws {
-        guard let model, let store = model.boardStore(of: project) else { throw CocoaError(.fileNoSuchFile) }
-        let name = Host.current().localizedName ?? "MacPulse"
-        let link = try await SyncClient.exchange(code: code, server: server, name: name)
-        let board = SyncID.local(link.boardID)
-        _ = try store.addLinkedBoard(link, fallback: model.loadedBoards(of: project) ?? WorkBoards())
-        consented.insert(board)
-        model.boardsChanged(of: project)
-        watch()
+    func stop(_ project: UUID) {
+        sessions.removeValue(forKey: project)?.stop()
+        projectStatuses[project] = nil
     }
 
-    func unlink(_ board: UUID, project: UUID) async {
-        guard let model, let store = model.boardStore(of: project), let link = store.link(board: board) else { return }
-        stop(board)
-        // Unlinking works offline too; the key can still be revoked on the web.
-        try? await SyncClient(link: link).revoke()
+    func poke(project: UUID, boards: Set<UUID>) {
+        sessions[project]?.request(boards)
+    }
+
+    private func observe(_ catalog: SyncClient, session: Session) {
+        session.events = Task { [weak session] in
+            while !Task.isCancelled {
+                let delay: Int
+                do {
+                    try await catalog.observeChanges { [weak session] change in
+                        await MainActor.run {
+                            switch change {
+                            case .ready: session?.request()
+                            case .board(let id): session?.request([id])
+                            }
+                        }
+                    }
+                    delay = 2
+                } catch SyncError.notFound {
+                    // Older servers still accept local edits and the initial load.
+                    delay = 30
+                } catch {
+                    delay = 5
+                }
+                guard !Task.isCancelled, let session else { return }
+                if !session.initialRequested { session.request() }
+                try? await Task.sleep(for: .seconds(delay))
+            }
+        }
+    }
+
+    private func check(_ project: UUID, _ store: WorkBoardStore) throws {
+        try Task.checkCancellation()
+        guard let model, model.isOpen(project), model.boardStore(of: project) == store else {
+            throw CancellationError()
+        }
+    }
+
+    private func client(projectKey: String, board: UUID = UUID(), session: Session) -> SyncClient? {
+        try? SyncClient(link: BoardLink(server: server, projectKey: projectKey, board: board),
+                        observer: session.observer)
+    }
+
+    private func syncProject(
+        _ project: UUID, session: Session, key: String, catalog: SyncClient, pending: Set<UUID>
+    ) async throws {
+        let remote = try await catalog.boards()
+        let store = session.store
+        try check(project, store)
+        var ids = Set(remote.filter { $0.deleted != true }.compactMap { UUID(uuidString: $0.id) })
+        ids.formUnion(pending)
+        ids.formUnion(try store.boardDeletions().keys)
+        ids.formUnion(try store.load()?.boards.map(\.id) ?? [])
+        for id in ids { try await syncBoard(id, project: project, session: session, key: key) }
+    }
+
+    private func syncBoard(_ id: UUID, project: UUID, session: Session, key: String) async throws {
+        let store = session.store
+        try check(project, store)
+        guard !store.isLegacyERPBoard(id),
+              store.syncProjectKey(board: id).map({ $0 == key }) ?? true,
+              let client = client(projectKey: key, board: id, session: session) else { return }
+        if statuses[id] == nil { statuses[id] = .syncing }
         do {
-            try store.removeLink(board: board)
+            if try store.boardDeletions()[id] == key {
+                try await client.deleteBoard()
+                try check(project, store)
+                try removeBoard(id, project: project, store: store)
+                try store.recordBoardDeletion(id, key: nil)
+                return
+            }
+
+            let snapshot: SyncSnapshot
+            do {
+                snapshot = try await client.snapshot()
+            } catch SyncError.notFound {
+                try check(project, store)
+                guard let board = try store.load()?.boards.first(where: { $0.id == id }) else {
+                    statuses[id] = nil
+                    return
+                }
+                try store.setSyncProjectKey(key, board: id)
+                try await client.createBoard(board)
+                snapshot = try await client.snapshot()
+            }
+            try check(project, store)
+            if try store.load()?.boards.contains(where: { $0.id == id }) != true {
+                try store.addRemoteBoard(snapshot, key: key)
+                model?.boardsChanged(of: project)
+            } else {
+                try store.setSyncProjectKey(key, board: id)
+            }
+            let metadata = snapshot.board
+            let link = client.link
+            let state = store.syncState(board: id, link: link)
+            if let local = try store.load()?.boards.first(where: { $0.id == id }) {
+                let mine = SyncClient.metadata(local)
+                if let base = state.metadata, mine != base, metadata == base {
+                    try await client.updateBoard(from: base, to: mine)
+                    try check(project, store)
+                    try saveMetadata(mine, store: store, link: link, id: id)
+                } else {
+                    _ = try store.update(fallback: WorkBoards()) { data in
+                        guard let index = data.boards.firstIndex(where: { $0.id == id }) else { return }
+                        data.boards[index].name = metadata.name
+                        data.boards[index].instructions = metadata.instructions
+                    }
+                    try saveMetadata(metadata, store: store, link: link, id: id)
+                    if mine != metadata { model?.boardsChanged(of: project) }
+                }
+            }
+            let outcome = try await BoardSync(store: store, board: id, link: link, server: client).run(snapshot: snapshot)
+            try check(project, store)
+            statuses[id] = outcome.problems.isEmpty ? .synced(Date()) : .failed(outcome.problems.joined(separator: "; "))
+            if outcome.changedLocally { model?.boardsChanged(of: project) }
+            if outcome.needsFollowUp { session.request([id]) }
+        } catch SyncError.gone {
+            try check(project, store)
+            if store.syncProjectKey(board: id) == key {
+                try removeBoard(id, project: project, store: store)
+            } else {
+                statuses[id] = nil
+            }
+        } catch SyncError.unreachable {
+            statuses[id] = .offline
+            throw SyncError.unreachable
+        } catch SyncError.conflict {
+            session.request([id])
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
-            model.errorMessage = "Không hủy được liên kết: \(error.localizedDescription)"
+            statuses[id] = .failed(error.localizedDescription)
         }
-        model.boardsChanged(of: project)
-        watch()
+    }
+
+    private func removeBoard(_ id: UUID, project: UUID, store: WorkBoardStore) throws {
+        if try store.load()?.boards.contains(where: { $0.id == id }) == true {
+            _ = try store.update(fallback: WorkBoards()) { $0.remove(id) }
+            model?.boardsChanged(of: project)
+        }
+        statuses[id] = nil
+    }
+
+    private func saveMetadata(_ metadata: SyncSnapshot.Board, store: WorkBoardStore, link: BoardLink, id: UUID) throws {
+        var state = store.syncState(board: id, link: link)
+        guard state.metadata != metadata else { return }
+        state.metadata = metadata
+        try store.saveSyncState(state, board: id)
     }
 }

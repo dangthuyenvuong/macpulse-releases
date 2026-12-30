@@ -9,6 +9,7 @@ private final class FakeServer: SyncServer, @unchecked Sendable {
     var images: [String: Data] = [:]
     var writes = 0
     var offline = false
+    var editableColumns = false
     private var version = 0
 
     private func next() -> String {
@@ -32,7 +33,33 @@ private final class FakeServer: SyncServer, @unchecked Sendable {
 
     func snapshot() async throws -> SyncSnapshot {
         if offline { throw SyncError.unreachable }
-        return SyncSnapshot(board: .init(id: "board", name: "Web"), columns: columns, tasks: tasks)
+        return SyncSnapshot(
+            board: .init(id: "board", name: "Web"), columns: columns, tasks: tasks,
+            editableColumns: editableColumns ? true : nil
+        )
+    }
+
+    func putColumn(_ id: String, title: String, create: Bool) async throws {
+        writes += 1
+        if let i = columns.firstIndex(where: { $0.id == id }) {
+            columns[i].title = title
+        } else {
+            guard create else { throw SyncError.gone }
+            columns.append(.init(id: id, title: title))
+        }
+    }
+
+    func deleteColumn(_ id: String) async throws {
+        writes += 1
+        guard !tasks.contains(where: { $0.columnId == id }) else { throw SyncError.conflict }
+        columns.removeAll { $0.id == id }
+    }
+
+    func orderColumns(_ ids: [String]) async throws {
+        writes += 1
+        columns = columns.enumerated().sorted {
+            (ids.firstIndex(of: $0.element.id) ?? .max, $0.offset) < (ids.firstIndex(of: $1.element.id) ?? .max, $1.offset)
+        }.map(\.element)
     }
 
     func put(_ id: String, baseVersion: String?, fields: SyncFields) async throws -> SyncTask {
@@ -85,6 +112,10 @@ private struct Machine {
         _ = try store.addLinkedBoard(link, fallback: WorkBoards())
     }
 
+    var columns: [String] {
+        get throws { try #require(try store.load()?.boards.first { $0.id == board }).columns.map(\.name) }
+    }
+
     @discardableResult
     func sync() async throws -> BoardSync.Outcome {
         try await BoardSync(store: store, board: board, link: link, server: server).run()
@@ -116,6 +147,92 @@ private struct Machine {
 
 @MainActor
 @Suite struct BoardSyncTests {
+    private func editable() async throws -> (FakeServer, Machine) {
+        let server = FakeServer()
+        server.editableColumns = true
+        let machine = try Machine(server)
+        try await machine.sync()
+        return (server, machine)
+    }
+
+    @Test func columnChangesMadeHereReachTheServer() async throws {
+        let (server, machine) = try await editable()
+        #expect(server.writes == 0)
+
+        try machine.edit { board in
+            board.columns[0].name = "Đang chờ"
+            board.columns.append(.init("Kiểm tra"))
+            board.moveColumn(board.columns[2].id, onto: board.columns[0].id)
+        }
+        var card = WorkCard(columnID: try #require(try machine.store.load()?.boards.first { $0.id == machine.board }).columns[0].id)
+        card.title = "in the new column"
+        try machine.edit { $0.upsert(card) }
+        try await machine.sync()
+
+        #expect(server.columns.map(\.title) == ["Kiểm tra", "Đang chờ", "Hoàn thành"])
+        #expect(server.tasks.map(\.columnId) == [server.columns[0].id])
+        #expect(try machine.columns == server.columns.map(\.title))
+        let writes = server.writes
+        let outcome = try await machine.sync()
+        #expect(!outcome.changedLocally)
+        #expect(server.writes == writes)
+    }
+
+    @Test func columnChangesMadeOnTheWebStay() async throws {
+        let (server, machine) = try await editable()
+        server.columns[0].title = "Web name"
+        server.columns.append(.init(id: "extra", title: "Extra"))
+        try await machine.sync()
+        #expect(try machine.columns == ["Web name", "Hoàn thành", "Extra"])
+
+        server.columns.removeAll { $0.id == "extra" }
+        try await machine.sync()
+        #expect(try machine.columns == ["Web name", "Hoàn thành"])
+        #expect(server.writes == 0)
+    }
+
+    @Test func deletingAColumnDeletesItsCardsAndKeepsMovedOnes() async throws {
+        let server = FakeServer()
+        server.editableColumns = true
+        server.add("a", "stays")
+        server.add("b", "goes")
+        let machine = try Machine(server)
+        try await machine.sync()
+
+        try machine.editCard("stays") { $0.columnID = SyncID.local("done") }
+        try machine.edit { $0.removeColumn(SyncID.local("todo")) }
+        try await machine.sync()
+
+        #expect(server.columns.map(\.id) == ["done"])
+        #expect(server.tasks.map(\.id) == ["a"])
+        #expect(server.tasks[0].columnId == "done")
+        #expect(try machine.cards.map(\.title) == ["stays"])
+    }
+
+    @Test func aColumnWithACardAddedOnTheWebComesBack() async throws {
+        let (server, machine) = try await editable()
+        try machine.edit { $0.removeColumn(SyncID.local("todo")) }
+        server.add("new", "added on web")
+
+        let outcome = try await machine.sync()
+        #expect(outcome.problems.count == 1)
+        #expect(try machine.columns == ["Cần làm", "Hoàn thành"])
+        try await machine.sync()
+        #expect(try machine.card("added on web").columnID == SyncID.local("todo"))
+        #expect(server.tasks[0].columnId == "todo")
+    }
+
+    @Test func anOlderServerKeepsItsColumns() async throws {
+        let server = FakeServer()
+        let machine = try Machine(server)
+        try await machine.sync()
+        try machine.edit { $0.columns[0].name = "mine" }
+        let outcome = try await machine.sync()
+        #expect(!outcome.editableColumns)
+        #expect(try machine.columns == ["Cần làm", "Hoàn thành"])
+        #expect(server.writes == 0)
+    }
+
     @Test func linkingPullsColumnsAndTasks() async throws {
         let server = FakeServer()
         server.add("0123456789abcdef01234567", "old id", notes: "- [ ] step")
@@ -280,7 +397,7 @@ private struct Machine {
         #expect(server.images[String(path.dropFirst("images/".count))] == Data([2]))
     }
 
-    @Test func anotherMachineStartsFromTheLinkAlone() async throws {
+    @Test func obsoleteLinkAloneDoesNotRestoreAnERPBoard() async throws {
         let server = FakeServer()
         server.add("a", "a")
         let machine = try Machine(server)
@@ -295,8 +412,7 @@ private struct Machine {
         )
         #expect(other.linkedBoards() == [machine.board])
         #expect(!other.hasSynced(board: machine.board, link: machine.link))
-        try await BoardSync(store: other, board: machine.board, link: machine.link, server: server).run()
-        #expect(try other.load()?.boards.first { $0.id == machine.board }?.cards.map(\.title) == ["a"])
+        #expect(try other.load()?.boards.contains { $0.id == machine.board } != true)
         #expect(server.writes == 0)
     }
 
