@@ -4,6 +4,88 @@ import Testing
 
 @Suite("VS Code run configurations")
 struct RunConfigurationsTests {
+    @Test("Flutter hot restart and reload use distinct raw terminal inputs")
+    func flutterActions() {
+        #expect(FlutterAction.reload.input == Data([114]))
+        #expect(FlutterAction.restart.input == Data([82]))
+        let output = Data("r Hot reload.".utf8)
+        #expect(FlutterAction.reload.advertised(in: output))
+        #expect(!FlutterAction.restart.advertised(in: output))
+        #expect(FlutterAction.restart.advertised(in: Data("R Hot restart.".utf8)))
+    }
+
+    @Test("Flutter launch and editor fallback use the containing package, plain Dart stays Dart")
+    func flutterRun() throws {
+        let root = try project(tasks: #"{"tasks":[{"label":"prepare","command":"echo"}]}"#, launch: """
+        {"configurations":[{"name":"App","type":"dart","program":"mobile/lib/main.dart",
+          "deviceId":"macos","preLaunchTask":"prepare"}]}
+        """)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("mobile")
+        let lib = app.appendingPathComponent("lib")
+        try FileManager.default.createDirectory(at: lib, withIntermediateDirectories: true)
+        let file = lib.appendingPathComponent("main.dart")
+        try Data().write(to: file)
+        let config = RunConfigurations.load(root: root.path)
+        let manifest = app.appendingPathComponent("pubspec.yaml")
+        try "name: demo\n# sdk: flutter".write(to: manifest, atomically: true, encoding: .utf8)
+        let dart = try config.fileCommand(file.path)
+        #expect(!dart.isFlutter)
+        #expect(dart.name == "Dart")
+        #expect(dart.script.hasPrefix("dart run "))
+        try "dependencies:\n  flutter:\n    sdk: flutter".write(to: manifest, atomically: true, encoding: .utf8)
+        let direct = try config.fileCommand(file.path)
+        #expect(direct.isFlutter)
+        #expect(direct.name == "Flutter")
+        #expect(direct.directory == app.path)
+        #expect(direct.script == "flutter run -t \(RunConfigurations.quote(file.path))")
+        let item = try #require(config.launchItems().first)
+        let launch = try #require(config.commands(for: item).last)
+        #expect(launch.isFlutter)
+        #expect(launch.name == "App")
+        #expect(launch.script.contains("flutter run -d macos -t \(RunConfigurations.quote(file.path))"))
+    }
+
+    @Test("Run and Debug prefers launch entries, never tasks or a malformed launch file")
+    func launchChoices() throws {
+        let root = try project(tasks: #"{"tasks":[{"label":"build","command":"make"}]}"#, launch: """
+        {"configurations":[{"name":"Python","type":"python","program":"${file}"}],
+         "compounds":[{"name":"Both","configurations":["Python"]}]}
+        """)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = RunConfigurations.load(root: root.path)
+        let choices = try config.launchItems()
+        #expect(choices.map(\.name) == ["Python", "Both"])
+        let launch = root.appendingPathComponent(".vscode/launch.json")
+        for text in ["{", "{}"] {
+            try text.write(to: launch, atomically: true, encoding: .utf8)
+            #expect(throws: RunConfigurationError.invalidLaunch) {
+                try RunConfigurations.load(root: root.path).launchItems()
+            }
+        }
+        try FileManager.default.removeItem(at: launch)
+        #expect(try RunConfigurations.load(root: root.path).launchItems().isEmpty)
+    }
+
+    @Test("Running an editor file quotes its full path and rejects non-code files")
+    func runFile() throws {
+        let root = try project(tasks: "{}", launch: "{}")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = RunConfigurations.load(root: root.path)
+        let file = root.appendingPathComponent("user's $(echo test).PY")
+        try Data().write(to: file)
+        let command = try config.fileCommand(file.path)
+        #expect(command.directory == root.path)
+        #expect(command.name == "Python")
+        #expect(command.script == "python3 '\(root.path)/user'\\''s $(echo test).PY'")
+        #expect(throws: RunConfigurationError.self) {
+            try config.fileCommand(root.appendingPathComponent(".vscode/tasks.json").path)
+        }
+        #expect(throws: RunConfigurationError.invalidFile) {
+            try config.fileCommand(root.path + "/missing.js")
+        }
+    }
+
     private func project(tasks: String, launch: String) throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let folder = root.appendingPathComponent(".vscode")

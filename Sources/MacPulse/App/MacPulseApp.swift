@@ -15,6 +15,11 @@ struct MacPulseApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandMenu("Run") { RunProjectButton(model: .shared) }
+            CommandGroup(before: .help) {
+                Button("Phím tắt Dự án…") { ProjectsViewModel.shared.isShowingShortcuts = true }
+                    .disabled(!ProjectsViewModel.shared.isOnScreen)
+            }
             CommandGroup(after: .appInfo) {
                 Button("Kiểm tra cập nhật…") { AppUpdater.shared.checkForUpdates() }
                     .disabled(!AppUpdater.shared.isEnabled)

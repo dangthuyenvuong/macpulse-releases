@@ -92,6 +92,10 @@ struct ProjectShortcutMonitor: NSViewRepresentable {
             let region = ProjectFocusRegion.of(window?.firstResponder, explorer: model.explorerView)
 
             if let quickOpen = model.quickOpen { return handleQuickOpen(event, quickOpen, flags: flags, key: key) }
+            if event.keyCode == 96, flags.isEmpty { // F5, including when SwiftTerm has focus.
+                if !event.isARepeat { model.runAndDebug() }
+                return true
+            }
             if flags == .command, key == "p" {
                 model.toggleQuickOpen(in: window)
                 return true
@@ -260,6 +264,7 @@ struct ShortcutsSheet: View {
             ("⌘1 … ⌘9", "Chuyển sang dự án theo thứ tự tab"),
             ("⌘P", "Mở file nhanh (↑ ↓ chọn, ↩ mở, Esc đóng)"),
             ("⌘B", "Ẩn/hiện cây thư mục"),
+            ("F5", "Run and Debug"),
             ("⌘J hoặc ⌃`", "Ẩn/hiện terminal"),
             ("⌃⇧`", "Terminal mới"),
             ("⇧⌘E", "Chuyển focus sang cây thư mục"),

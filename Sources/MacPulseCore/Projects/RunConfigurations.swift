@@ -42,16 +42,20 @@ public struct RunCommand: Equatable, Sendable {
     public let directory: String
     public let environment: [String: String]
     public var appearance = TaskAppearance()
+    public var isFlutter = false
 }
 
 public enum RunConfigurationError: Error, LocalizedError, Equatable {
     case unsupported(String)
+    case invalidLaunch, invalidFile
     case variable(String)
     case missingTask(String)
     case cycle(String)
 
     public var errorDescription: String? {
         switch self {
+        case .invalidLaunch: "Không đọc được cấu hình chạy trong .vscode/launch.json."
+        case .invalidFile: "Hãy mở một file có thể chạy trong dự án."
         case .unsupported(let what): "Chưa hỗ trợ \(what)."
         case .variable(let name): "Chưa thay được biến ${\(name)} (biến theo file cần mở file trước)."
         case .missingTask(let name): "Không tìm thấy task “\(name)”."
@@ -226,6 +230,7 @@ public struct RunConfigurations: Equatable, Sendable {
         var environment: [String: String] = [:]
         var isBackground = false
         var appearance = TaskAppearance()
+        var isFlutter = false
     }
 
     /// One entry per terminal to open.
@@ -303,7 +308,7 @@ public struct RunConfigurations: Equatable, Sendable {
         if chain.count == 1 {
             result.append(RunCommand(
                 name: name, script: first.command,
-                directory: first.directory, environment: first.environment, appearance: first.appearance
+                directory: first.directory, environment: first.environment, appearance: first.appearance, isFlutter: first.isFlutter
             ))
         } else {
             let script = chain.map { step in
@@ -315,7 +320,7 @@ public struct RunConfigurations: Equatable, Sendable {
             }.joined(separator: " && ")
             result.append(RunCommand(
                 name: name, script: script, directory: root, environment: [:],
-                appearance: chain[chain.count - 1].appearance
+                appearance: chain[chain.count - 1].appearance, isFlutter: chain.last?.isFlutter == true
             ))
         }
         return result
@@ -377,6 +382,7 @@ public struct RunConfigurations: Equatable, Sendable {
         let arguments = try list("args")
         var words: [String] = []
         var line: String?
+        var isFlutter = false
 
         switch type {
         case "node-terminal":
@@ -392,18 +398,23 @@ public struct RunConfigurations: Equatable, Sendable {
             }
         case "go":
             words = ["go", "run", program ?? "."] + arguments
-        case "dart":
-            // A package inside the workspace is often its own Flutter app.
-            let pubspec = try? String(contentsOfFile: directory + "/pubspec.yaml", encoding: .utf8)
-            if pubspec?.contains("sdk: flutter") == true {
+        case "dart", "flutter":
+            if entry["cwd"] == nil, let program {
+                let path = program.hasPrefix("/") ? program : root + "/" + program
+                directory = dartPackage(for: path) ?? directory
+            }
+            let target = program.map { path in
+                directory != root && entry["cwd"] == nil && !path.hasPrefix("/") ? root + "/" + path : path
+            }
+            if type == "flutter" || Self.isFlutterPackage(directory) {
+                isFlutter = true
                 words = ["flutter", "run"]
                 if let mode = entry["flutterMode"] as? String, mode != "debug" { words.append("--\(mode)") }
                 if let device = entry["deviceId"] as? String { words += ["-d", device] }
                 words += try list("toolArgs")
-                if let program { words += ["-t", program] }
-                words += arguments
+                if let target { words += ["-t", target] }
             } else {
-                words = try ["dart", "run"] + list("toolArgs") + [program].compactMap { $0 } + arguments
+                words = try ["dart", "run"] + list("toolArgs") + [target].compactMap { $0 } + arguments
             }
         case "swift":
             if let target = entry["target"] as? String {
@@ -432,7 +443,8 @@ public struct RunConfigurations: Equatable, Sendable {
         if let task = entry["preLaunchTask"] as? String {
             result = try steps(task: task, context, [])
         }
-        result.append(Step(name: name, command: line, directory: directory, environment: environment))
+        result.append(Step(name: name, command: line, directory: directory, environment: environment,
+                           isFlutter: isFlutter))
         return result
     }
 
@@ -547,5 +559,84 @@ public struct RunConfigurations: Equatable, Sendable {
             }
             throw RunConfigurationError.variable(name)
         }
+    }
+}
+
+extension RunConfigurations {
+    /// No launch.json means the editor can supply the target. A broken or
+    /// empty launch file must never silently run something else.
+    public func launchItems() throws -> [RunItem] {
+        let launches = items.filter { $0.kind == .launch }
+        if launches.isEmpty, FileManager.default.fileExists(atPath: root + "/.vscode/launch.json") {
+            throw RunConfigurationError.invalidLaunch
+        }
+        return launches
+    }
+
+    private static func isFlutterPackage(_ directory: String) -> Bool {
+        let manifest = URL(fileURLWithPath: directory).appendingPathComponent("pubspec.yaml")
+        guard case .text(let yaml) = ProjectFiles.read(manifest, maxBytes: 256_000) else { return false }
+        return yaml.split(whereSeparator: \.isNewline).contains { line in
+            let content = line.prefix { $0 != "#" }.split(separator: ":", maxSplits: 1)
+            return content.count == 2 && content[0].trimmingCharacters(in: .whitespaces) == "sdk"
+                && content[1].trimmingCharacters(in: .whitespaces) == "flutter"
+        }
+    }
+
+    /// The nearest pubspec owns a Dart file, including in a monorepo.
+    private func dartPackage(for path: String) -> String? {
+        var folder = URL(fileURLWithPath: path).standardizedFileURL.deletingLastPathComponent()
+        while folder.path == root || folder.path.hasPrefix(root + "/") {
+            if FileManager.default.fileExists(atPath: folder.appendingPathComponent("pubspec.yaml").path) {
+                return folder.path
+            }
+            if folder.path == root { break }
+            folder.deleteLastPathComponent()
+        }
+        return nil
+    }
+
+    public func fileCommand(_ path: String) throws -> RunCommand {
+        let url = URL(fileURLWithPath: path)
+        guard path.hasPrefix(root + "/"), !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+            throw RunConfigurationError.invalidFile
+        }
+        let runner: String
+        let language: String
+        switch url.pathExtension.lowercased() {
+        case "py", "pyw": (language, runner) = ("Python", "python3")
+        case "js", "mjs", "cjs": (language, runner) = ("JavaScript", "node")
+        case "ts", "mts", "cts": (language, runner) = ("TypeScript", "node")
+        case "swift": (language, runner) = ("Swift", "swift")
+        case "sh": (language, runner) = ("Shell", "/bin/sh")
+        case "bash": (language, runner) = ("Bash", "/bin/bash")
+        case "zsh": (language, runner) = ("Zsh", "/bin/zsh")
+        case "rb": (language, runner) = ("Ruby", "ruby")
+        case "php": (language, runner) = ("PHP", "php")
+        case "go": (language, runner) = ("Go", "go run")
+        case "dart":
+            if let package = dartPackage(for: path), Self.isFlutterPackage(package) {
+                return RunCommand(name: "Flutter", script: "flutter run -t " + Self.quote(path),
+                                  directory: package, environment: [:], isFlutter: true)
+            }
+            (language, runner) = ("Dart", "dart run")
+        case "java": (language, runner) = ("Java", "java")
+        default: throw RunConfigurationError.unsupported("chạy trực tiếp “\(url.lastPathComponent)”")
+        }
+        return RunCommand(name: language, script: runner + " " + Self.quote(path),
+                          directory: root, environment: [:])
+    }
+}
+
+/// Flutter's interactive runner consumes one byte without a trailing newline.
+public enum FlutterAction: String, Sendable {
+    case reload = "r"
+    case restart = "R"
+
+    public var input: Data { Data(rawValue.utf8) }
+
+    public func advertised(in output: Data) -> Bool {
+        output.range(of: Data((self == .restart ? "Hot restart." : "Hot reload.").utf8)) != nil
     }
 }

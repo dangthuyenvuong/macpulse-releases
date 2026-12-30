@@ -1,95 +1,75 @@
-# Board sync with space-erp
+# MacPulse sync on SpaceERP
 
-The contract between MacPulse (`MacPulseCore/Sync`) and space-erp
-(`backend/crates/public-api`, module `sync`). Change the two together.
+MacPulse stores its own projects, boards, columns, tasks and attachments in
+`macpulse_*` tables. SpaceERP hosts the API and database. ERP project and task
+records are independent. Migration 0044 revokes legacy board links and creates
+the new tables. It does not copy or delete ERP work.
 
-## Link code and key
+## Project identity
 
-- A signed-in member who may manage tasks creates a code for one board:
-  `POST /api/v1/organizations/{org}/tasks/boards/{boardId}/sync-codes`
-  → `{ code, expiresAt }`. The code is single use, expires after 10 minutes,
-  has at least 60 bits of randomness and is stored hashed.
-- `GET …/boards/{boardId}/sync-links` → `[{ id, name, createdAt, lastUsedAt }]`;
-  `DELETE …/boards/{boardId}/sync-links/{id}` revokes (204).
-- `POST /api/public/v1/sync/exchange` `{ code, name }` (no auth, rate limited;
-  `name` is the computer's name) → `201 { key, boardId, boardName }`.
-  A wrong, used or expired code is `404`.
-- The key starts with `erp_sync_`, is stored hashed, and opens only the routes
-  below, for its one board. It stops working when revoked or when the member who
-  made the code can no longer manage tasks (`401`).
-- `DELETE /api/public/v1/sync/link` revokes the key that calls it (204).
+MacPulse reads `remote.origin.url` from the first workspace folder. The key is
+lowercase SHA-256 of three newline-separated values: lowercase hostname,
+non-default port (or empty), and repository path with enclosing slashes and one
+trailing `.git` removed. The path keeps its case. Git SCP syntax such as
+`git@example.com:team/app.git` and `https://example.com/team/app` identify the
+same project. Credentials are excluded. A missing or unsupported origin leaves
+boards local. A renamed remote can yield a new key. Existing synced boards stay
+associated with their original key.
 
-All routes below are under `/api/public/v1/sync`, authenticated with
-`Authorization: Bearer erp_sync_…`, limited to 600 requests a minute per key,
-and use the usual `{ "success": true, "data": … }` envelope.
+This API intentionally has no token or organization. Anyone who knows or
+guesses the remote can derive the same key and read, edit, or delete its data.
+The key identifies data and does not grant confidentiality. The app uses
+`https://erp.spacedev.vn` and rejects redirects.
 
-## Snapshot
+## API
 
-`GET /board` →
+Prefix `/api/public/v1/macpulse/projects/{key}`. JSON read responses use
+`{ "success": true, "data": … }`.
 
-```json
-{
-  "board": { "id": "…", "name": "…" },
-  "columns": [ { "id": "…", "title": "…", "autoComplete": false } ],
-  "tasks": [ {
-    "id": "…", "title": "…", "markdown": "…", "columnId": "…",
-    "priority": "low|normal|high|urgent", "progress": 0,
-    "archived": false, "version": "…"
-  } ]
-}
-```
+- `GET /boards` lists board IDs, names, instructions and deletion markers.
+- `GET /events` opens a server-sent event stream for the project. It sends
+  `data: ready` after subscribing and after missed events, and sends
+  `data: <board UUID>` after a committed board change. The server sends
+  keep-alive comments every 10 seconds. A client can set the same UUID in
+  `X-MacPulse-Observer` on the stream and its writes to skip its own events.
+- `POST /boards` accepts `{ board, columns }`. Creation is idempotent and
+  initializes the columns in the same transaction.
+- `GET /boards/{board}` returns `{ board, columns, tasks, editableColumns }`.
+- `PATCH /boards/{board}` accepts `{ before, after }` for name and instructions.
+  An outdated base returns 409.
+- `DELETE /boards/{board}` removes the contents and leaves a deletion marker.
+- `PUT /boards/{board}/tasks/{id}` accepts `baseVersion`, title, markdown,
+  columnId, priority, progress, archived and optional checklist. Identical
+  retries return the existing version, stale edits return 409, and updating
+  a missing task with a base version returns 410.
+- `DELETE /boards/{board}/tasks/{id}?baseVersion=…` deletes a task if the
+  version still matches. A deleted task is already considered gone.
+- `PUT|DELETE /boards/{board}/columns/{id}` changes columns. A column with tasks
+  or the only column cannot be deleted. Column PUT accepts `title` and `create`.
+- `PUT /boards/{board}/columns/order` and
+  `PUT /boards/{board}/columns/{id}/order` accept `{ ids }`.
+- `PUT|GET /boards/{board}/images/{name}` stores and returns attachment bytes.
+  Names use a UUID and an image extension. Uploads are limited to 10 MB per file
+  and 128 MB per board.
 
-Columns in display order, tasks in column order (`sort_order`, then creation).
-Archived tasks are included with `archived: true`; templates are not. Ids are
-opaque strings (UUIDs, or 24-hex ids from old data).
+## Client behavior
 
-`version` is a digest of title, markdown, columnId, priority, progress and
-archived. Reordering does not change it.
+The first visit to Công việc for an open project subscribes to events and
+loads the catalog once. A board event or local edit refreshes only the affected
+board. Switching boards and moving the pointer do not start a refresh. The
+client reloads the catalog when it reconnects or the server reports missed
+events. Older servers still accept the initial sync and local edits.
+The project catalog is empty until a board is created. Existing local MacPulse boards
+become eligible for sync when the project has an origin. A board belonging to
+the retired ERP link workflow stays local, with its old key removed. The server
+does not import linked ERP boards.
 
-## Writes
+Task merge compares the local card, the remote card and the last agreed
+version. If both devices wrote different text or checklist content, the server
+version stays on the original card and the other edit is preserved in a
+conflict copy. Only an explicit local deletion schedules a server deletion.
 
-No write notifies anybody. Each one publishes the usual `/realtime` events so
-open web pages update.
-
-- `PUT /tasks/{id}` with
-  `{ baseVersion, title, markdown, columnId, priority, progress, archived }`
-  (full state) → `200` task.
-  - The task does not exist and `baseVersion` is null: created with this id (a
-    UUID chosen by the client). An id used outside this board is `409`.
-  - The task does not exist and `baseVersion` is set: `410`.
-  - The requested state already is the current one: `200`, whatever
-    `baseVersion` says (retries are safe).
-  - Otherwise `baseVersion` must equal the current `version`, else `409`.
-  - Entering a column with `autoComplete` completes the task, as in the app.
-  - `title` at most 200 characters, `markdown` at most 100 000: else `422`.
-- `DELETE /tasks/{id}?baseVersion=` → `204`, also when already gone; `409` when
-  `baseVersion` is not the current `version`.
-- `PUT /columns/{columnId}/order` `{ ids }` → `204`. Ids not in the column are
-  ignored.
-
-## Markdown
-
-space-erp keeps the Markdown a sync client wrote and derives the block content
-the web editor shows from it. A write whose `markdown` equals the current one
-leaves the content untouched. An edit of the content anywhere else drops the
-stored Markdown, which is then derived from the blocks. Checklist items are
-`- [ ]` / `- [x]` lines (the task's `todos` follow them).
-
-## Pictures
-
-In `markdown` a picture is `![alt](images/<uuid>.<ext>)`, on both sides;
-`<ext>` is one of png, jpg, jpeg, gif, webp, heic.
-
-- `PUT /images/{name}` — the raw bytes, at most 10 MB → `204`. Uploading the
-  same name again is `204` and changes nothing.
-- `GET /images/{name}` → the bytes; `404` for a name this board does not have.
-
-A picture added on the web is given a name of the same form when the snapshot is
-built, and is served by the same route. A client never fetches another URL.
-
-## Live changes
-
-`GET /events` is a `text/event-stream`. It sends `event: changed` (data `{}`)
-when a task or column of the board may have changed, and a comment line every 25
-seconds. It carries no content: the client reads the snapshot again, and also
-does so on every reconnect. The stream ends when the key stops working.
+To exercise the API from Swift, run the SpaceERP server against a throwaway
+PostgreSQL database and set `MACPULSE_TEST_SYNC_URL=http://localhost:3600` for
+`BoardSyncLiveTests`. For app testing, use `MACPULSE_BOARD_SERVER` with separate
+`MACPULSE_PROJECTS_FILE` and `MACPULSE_STATE_FILE` values.

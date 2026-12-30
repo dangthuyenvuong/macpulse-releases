@@ -8,8 +8,6 @@ struct WorkBoardSidebar: View {
     @State private var target: WorkBoard?
     @State private var deleting = false
     @State private var archiveOf: WorkBoard?
-    @State private var linking: Linking?
-    @State private var unlinking: WorkBoard?
 
     var body: some View {
         ScrollView {
@@ -22,31 +20,9 @@ struct WorkBoardSidebar: View {
         .contentShape(Rectangle())
         .contextMenu {
             newBoardButton
-            linkButton
         }
         .padding(.horizontal, 8)
         .safeAreaInset(edge: .bottom, spacing: 0) { syncStatus }
-        .sheet(item: $linking) { target in
-            BoardLinkForm { code, server in
-                try await model.boardSync.link(code: code, server: server, project: target.id)
-            } close: {
-                linking = nil
-            }
-        }
-        .alert(
-            "Hủy liên kết bảng “\(unlinking?.name ?? "")”?",
-            isPresented: Binding(get: { unlinking != nil }, set: { if !$0 { unlinking = nil } }),
-            presenting: unlinking
-        ) { board in
-            Button("Đóng", role: .cancel) {}
-            Button("Hủy liên kết", role: .destructive) {
-                if let project = model.selectedProject?.id {
-                    Task { await model.boardSync.unlink(board.id, project: project) }
-                }
-            }
-        } message: { _ in
-            Text("Công việc vẫn còn ở cả hai nơi nhưng không còn đồng bộ, và sẽ được đưa lên git trở lại.")
-        }
         .sheet(item: $form) { form in
             WorkBoardForm(board: form.board) { name, instructions in
                 model.updateBoards { data in
@@ -66,22 +42,17 @@ struct WorkBoardSidebar: View {
         .onAppear {
             #if DEBUG
             if ProcessInfo.processInfo.environment["MACPULSE_BOARD_SCREEN"] == "board" { form = Form(board: nil) }
-            if ProcessInfo.processInfo.environment["MACPULSE_BOARD_SCREEN"] == "link" {
-                linking = model.selectedProject.map { Linking(id: $0.id) }
-            }
             #endif
         }
         .alert("Xóa bảng “\(target?.name ?? "")” và tất cả công việc?", isPresented: $deleting) {
             Button("Hủy", role: .cancel) {}
             Button("Xóa", role: .destructive) {
-                if let target {
-                    model.updateBoards { $0.remove(target.id) }
-                    model.boardSync.watch()
-                }
+                if let target { model.deleteBoard(target.id) }
             }
         } message: {
-            if let target, model.boardSync.isLinked(target.id) {
-                Text("Bảng đang liên kết: công việc trên space-erp vẫn được giữ nguyên.")
+            if let target, let project = model.selectedProject,
+               model.boardStore(of: project.id)?.syncProjectKey(board: target.id) != nil {
+                Text("Bảng này cũng sẽ bị xóa trên máy chủ và các máy đang đồng bộ dự án.")
             }
         }
         .sheet(item: $archiveOf) { WorkArchiveSheet(model: model, boardID: $0.id) { archiveOf = nil } }
@@ -92,27 +63,16 @@ struct WorkBoardSidebar: View {
             .disabled(model.workBoards == nil)
     }
 
-    /// The project the link sheet adds a board to.
-    private struct Linking: Identifiable {
-        let id: UUID
-    }
-
-    private var linkButton: some View {
-        Button("Liên kết bảng từ space-erp…") { linking = model.selectedProject.map { Linking(id: $0.id) } }
-            .disabled(model.workBoards == nil)
-    }
-
     /// How the selected board is doing, when it is linked.
     @ViewBuilder private var syncStatus: some View {
-        if let board = model.workBoards?.selected, let status = model.boardSync.statuses[board.id] {
+        if let project = model.selectedProject,
+           let status = model.workBoards?.selected.flatMap({ model.boardSync.statuses[$0.id] })
+                ?? model.boardSync.projectStatuses[project.id] {
             VStack(alignment: .leading, spacing: 6) {
                 Label(status.text, systemImage: status.icon)
                     .font(.system(size: 11))
                     .foregroundStyle(status.needsAttention ? Theme.red : Theme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                if case .needsConsent = status {
-                    Button("Bật đồng bộ") { model.boardSync.allow(board.id) }.controlSize(.small)
-                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
@@ -153,10 +113,8 @@ struct WorkBoardSidebar: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             newBoardButton
-            linkButton
-            if model.boardSync.isLinked(board.id) {
-                Button("Đồng bộ ngay") { model.boardSync.poke(board.id) }
-                Button("Hủy liên kết…") { unlinking = board }
+            if let project = model.selectedProject, model.boardSync.statuses[board.id] != nil {
+                Button("Đồng bộ ngay") { model.boardSync.poke(project: project.id, boards: [board.id]) }
             }
             Divider()
             Button("Chỉnh sửa bảng…") { form = Form(board: board) }

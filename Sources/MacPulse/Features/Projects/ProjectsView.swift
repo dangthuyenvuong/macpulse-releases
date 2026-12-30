@@ -52,7 +52,6 @@ struct ProjectsView: View {
                 )
             }
         }
-        .task { model.boardSync.start(model) }
         .task(id: model.sidebarMode == .boards ? model.selectedProject?.id : nil) {
             if model.sidebarMode == .boards { await model.loadBoards(model.selectedProject?.id) }
         }
@@ -172,16 +171,8 @@ struct ProjectsView: View {
 
             Spacer(minLength: 0)
 
-            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                Text("v\(version)")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Theme.tertiaryText)
-                    .help("Phiên bản MacPulse đang chạy")
-            }
-
-            IconButton(title: "Phím tắt", icon: "questionmark") {
-                model.isShowingShortcuts = true
-            }
+            ProjectRunBar(model: model)
+                .layoutPriority(1)
         }
         .padding(.horizontal, 8)
         // Centred on the window buttons, 14 points from the top.
