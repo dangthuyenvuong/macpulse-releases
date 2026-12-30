@@ -64,6 +64,12 @@ struct ChatBubble: View {
             guard let app = openApp, isSettled else { return }
             Task { await follow(app) }
         }
+        .onChange(of: model.chatBubbleRequest) { _, request in
+            guard let request else { return }
+            model.chatBubbleRequest = nil
+            guard !isHidden, model.selectedProject?.id == request.project else { return }
+            open(.claude, showing: request)
+        }
         .task { applyDebugHook() }
     }
 
@@ -117,7 +123,7 @@ struct ChatBubble: View {
         .shadow(color: .black.opacity(0.5), radius: 24, y: 10)
     }
 
-    private func open(_ app: ChatApp) {
+    private func open(_ app: ChatApp, showing request: ChatBubbleRequest? = nil) {
         let dock = ClaudeDock.shared
         if openApp == nil {
             wasDocked = dock.hasDocked
@@ -126,6 +132,11 @@ struct ChatBubble: View {
         dock.use(app)
         // Before the header appears, so it never lists the project before.
         if model.selectedProject?.id != followed[app] { forget(app) }
+        if let request {
+            followed[app] = request.project
+            folders[app] = request.folder
+            picks[app] = ChatPick(id: request.session, date: Date())
+        }
         withAnimation(Self.spring) { openApp = app }
         Task {
             if !isSettled {
@@ -137,7 +148,13 @@ struct ChatBubble: View {
             }
             guard openApp == app else { return }
             dock.show()
-            await follow(app)
+            if let request {
+                await model.showBackgroundChat(request.session)
+                // Its records are written while it starts.
+                picks[app] = ChatPick(id: request.session, date: Date())
+            } else {
+                await follow(app)
+            }
         }
     }
 

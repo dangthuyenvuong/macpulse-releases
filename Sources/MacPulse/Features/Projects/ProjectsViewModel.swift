@@ -104,6 +104,12 @@ final class ProjectsViewModel {
     /// The plan document each project shows in place of its board.
     var openPlanDocuments: [UUID: String] = [:]
     var planSections: [PlanFeatureSection] = []
+    /// Projects a review of the features is being started for.
+    var startingReviews: Set<UUID> = []
+    /// The last review started for each project.
+    @ObservationIgnored var featureReviews: [UUID: String] = [:]
+    /// A chat the popup is asked to bring up.
+    var chatBubbleRequest: ChatBubbleRequest?
     let boardSync = BoardSyncModel()
     /// The chats of each project's tasks, as far as they have been read.
     var taskLinks: [UUID: TaskLinks] = [:]

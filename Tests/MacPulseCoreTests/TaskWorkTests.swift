@@ -12,6 +12,7 @@ struct TaskWorkTests {
         #expect(text.hasPrefix(#"Làm task "/clear đăng nhập"."#))
         #expect(TaskPrompt.taskID(in: text) == card.id)
         #expect(text.contains(TaskPrompt.planRule))
+        #expect(FeatureReviewPrompt.text(file: "/p/tinh-nang.md").contains("/p/tinh-nang.md"))
         var featured = card
         featured.features = ["Thông báo\nkhi xong"]
         let asked = TaskPrompt.text(for: featured, taskFile: "/t.json", rules: "/AGENTS.md")

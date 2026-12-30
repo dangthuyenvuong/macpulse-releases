@@ -1,6 +1,13 @@
 import AppKit
 import MacPulseCore
 
+/// A chat of Claude Code to show in the popup.
+struct ChatBubbleRequest: Equatable {
+    let project: UUID
+    let folder: String
+    let session: String
+}
+
 /// The plan documents of the project whose boards are shown.
 extension ProjectsViewModel {
     /// The one shown in place of the board.
@@ -106,6 +113,86 @@ extension ProjectsViewModel {
                 }
             }
         }
+    }
+
+    /// Has Claude check every feature's status in a background chat, shown in the
+    /// popup. Only ever on a click: it sends the prompt and spends tokens.
+    func reviewFeatures() {
+        guard let project = selectedProject, let store = planStore(project),
+              !startingReviews.contains(project.id) else { return }
+        let id = project.id
+        let file = store.featuresDocument.url
+        guard !isDirty(file.path) else {
+            errorMessage = UnsavedFeatures().localizedDescription
+            return
+        }
+        guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: ChatApp.claude.bundleID) != nil else {
+            errorMessage = "Chưa cài app Claude."
+            return
+        }
+        guard let folder = taskChatFolder(.claude, of: project) else { return }
+        startingReviews.insert(id)
+        Task {
+            defer { startingReviews.remove(id) }
+            // One still at work is shown again rather than paid for twice.
+            if let session = featureReviews[id], let job = await claude.backgroundJob(of: session),
+               job.isBusy || job.isWaiting {
+                chatBubbleRequest = ChatBubbleRequest(project: id, folder: folder, session: session)
+                return
+            }
+            let arguments = BackgroundOptions().arguments(
+                name: "Duyệt tính năng", prompt: FeatureReviewPrompt.text(file: file.path)
+            )
+            let started = await Task.detached { () -> (session: String?, problem: String?) in
+                guard let cli = ClaudeCLI.find() else {
+                    return (nil, "Không tìm thấy lệnh claude có chạy nền. Cập nhật Claude Code.")
+                }
+                let status = try? cli.run(["auth", "status"], directory: folder)
+                guard ClaudeCLI.isLoggedIn(status?.text ?? "") != false else {
+                    return (nil, "Claude Code chưa đăng nhập. Chạy “claude auth login” trong terminal.")
+                }
+                do {
+                    let output = try cli.run(arguments, directory: folder, timeout: 90)
+                    guard output.status == 0, let job = ClaudeCLI.backgroundID(output.text) else {
+                        return (nil, output.text.contains("Workspace not trusted")
+                            ? "Claude Code chưa tin cậy thư mục này. Chạy “claude” trong terminal của dự án một lần."
+                            : String(output.text.trimmingCharacters(in: .whitespacesAndNewlines).suffix(600)))
+                    }
+                    for _ in 0..<10 {
+                        let list = try? cli.run(["agents", "--json", "--all"], directory: folder)
+                        if let session = ClaudeCLI.sessionID(ofJob: job, in: list?.text ?? ""),
+                           UUID(uuidString: session) != nil {
+                            return (session, nil)
+                        }
+                        try? await Task.sleep(for: .milliseconds(500))
+                    }
+                    return (nil, "Đã chạy duyệt nhưng chưa đọc được chat. Mở nó trong app Claude.")
+                } catch {
+                    return (nil, error.localizedDescription)
+                }
+            }.value
+            guard let session = started.session else {
+                errorMessage = "Không duyệt được tính năng: \(started.problem ?? "")"
+                return
+            }
+            featureReviews[id] = session
+            if project.chatProject(for: .claude) == nil { setChatProject(folder, app: .claude, for: id) }
+            chatBubbleRequest = ChatBubbleRequest(project: id, folder: folder, session: session)
+        }
+    }
+
+    /// Opens a chat just started in the background, live while it is at work.
+    func showBackgroundChat(_ session: String) async {
+        // Its records and Remote Control address appear a moment after it starts.
+        for _ in 0..<40 {
+            if let url = await claude.backgroundJob(of: session)?.liveURL, NSWorkspace.shared.open(url) {
+                return ClaudeDock.shared.placeWhenReady()
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        guard await releaseBackgroundChat(session), let url = ChatApp.claude.chatURL(id: session),
+              NSWorkspace.shared.open(url) else { return }
+        ClaudeDock.shared.placeWhenReady()
     }
 
     private func planStore(_ project: DevProject) -> PlanDocuments? {

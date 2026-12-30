@@ -7,7 +7,7 @@ public struct TaskSkill: Sendable {
     public static let name = "macpulse-tasks"
     /// Raise with every change to `text`, so an older copy of the app running
     /// beside a newer one does not put the old text back.
-    static let version = 4
+    static let version = 5
 
     private struct Record: Codable {
         var enabled = true
@@ -143,7 +143,10 @@ public struct TaskSkill: Sendable {
     muốn thêm, mỗi tính năng một dòng `- `), và file `.md` khác nếu cần thêm.
 
     - Đọc nó trước khi đề xuất việc.
-    - Làm xong một task là tính năng thì chuyển nó sang "Đã có", cùng lúc với code.
+    - Làm xong một task là tính năng thì chỉ chuyển đúng tính năng đó sang "Đã
+      có", cùng lúc với code. Không duyệt hay đổi trạng thái tính năng khác.
+    - Chỉ duyệt trạng thái cả danh sách khi người dùng yêu cầu (tốn token). Thấy
+      dòng nào sai mục thì sửa và báo rõ cho người dùng đã đổi dòng nào.
     - Khi tính năng thay đổi, cập nhật file (tạo nếu chưa có) và nói cho người
       dùng biết đã đổi gì. Đọc lại ngay trước khi ghi; chỉ sửa phần liên quan,
       không xóa điều người dùng viết.

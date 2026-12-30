@@ -1,6 +1,6 @@
 {
   "assignee" : "",
-  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "columnID" : "D9762FEE-53BE-4F3E-8335-D7A539CCB2CF",
   "created" : 820332048.0888,
   "history" : [
     {
@@ -77,10 +77,16 @@
       "date" : 820332845.743071,
       "id" : "B4B9D77D-C59B-4293-B1A4-E977746FEC28",
       "text" : "Chuyển sang “Kiểm tra lại”"
+    },
+    {
+      "date" : 820334212.543405,
+      "id" : "987E48AE-8399-49B9-B30A-265506F7C7C8",
+      "text" : "Chuyển sang “Hoàn thành”"
     }
   ],
   "id" : "74EBF68D-900C-40F8-A4BB-664FF601099A",
   "notes" : "quy trình phát triển do AI thực hiện bây giờ đã có nhiều thay đổi, vì vậy phần mục tiêu và lộ trình thực sự không còn cần thiết nữa, vì vậy nên loại bỏ nó ra khỏi kế hoạch,  nên thêm 1 select trong quản lý task, user chọn các tính năng chưa làm hoặc chưa xong\n",
   "priority" : "normal",
+  "progress" : 100,
   "title" : "Tối ưu UI và phần thêm nội dung cho mục tiêu / tính năng"
 }

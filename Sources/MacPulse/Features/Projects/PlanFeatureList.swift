@@ -1,9 +1,8 @@
 import MacPulseCore
 import SwiftUI
 
-/// The features of the plan, by how far they are. Only the AI that did the work
-/// says one is done: nothing here puts a feature in "Đã có", though one can be
-/// sent back or deleted. So there is no Markdown editor beside the list either.
+/// The features of the plan, by how far they are. The user may set any status;
+/// an AI checks them all only when asked to with the button here.
 struct PlanFeatureList: View {
     let model: ProjectsViewModel
 
@@ -55,7 +54,11 @@ struct PlanFeatureList: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Tính năng").font(.system(size: 24, weight: .bold))
+            HStack {
+                Text("Tính năng").font(.system(size: 24, weight: .bold))
+                Spacer()
+                reviewButton
+            }
             HStack(spacing: 10) {
                 ProgressView(value: all.isEmpty ? 0 : Double(done) / Double(all.count))
                     .tint(Theme.green)
@@ -65,6 +68,28 @@ struct PlanFeatureList: View {
                     .foregroundStyle(Theme.secondaryText)
             }
         }
+    }
+
+    private var reviewButton: some View {
+        let isStarting = model.selectedProject.map { model.startingReviews.contains($0.id) } ?? false
+        return Button { model.reviewFeatures() } label: {
+            HStack(spacing: 6) {
+                if isStarting {
+                    ProgressView().controlSize(.small).scaleEffect(0.8).frame(width: 16, height: 16)
+                } else {
+                    ChatAppIcon(app: .claude)
+                }
+                Text(isStarting ? "Đang tạo chat…" : "AI duyệt trạng thái")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(Theme.cardBackgroundStrong, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isStarting || all.isEmpty)
+        .tooltip("Tạo chat Claude để kiểm tra mọi tính năng (tốn token)")
     }
 
     private var newField: some View {
@@ -111,19 +136,13 @@ struct PlanFeatureList: View {
                         showsDone.toggle()
                     }
                 }
-                if section.kind == .done {
-                    Text("AI tự cập nhật khi làm xong task")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.tertiaryText)
-                }
                 Spacer()
-                if section.kind != .done {
-                    IconButton(title: "Thêm vào “\(section.title)”", icon: "plus") {
-                        commitAdd()
-                        draft = ""
-                        adding = section.title
-                        DispatchQueue.main.async { focus = .add }
-                    }
+                IconButton(title: "Thêm vào “\(section.title)”", icon: "plus") {
+                    commitAdd()
+                    showsDone = showsDone || section.kind == .done
+                    draft = ""
+                    adding = section.title
+                    DispatchQueue.main.async { focus = .add }
                 }
             }
             if open {
@@ -138,9 +157,7 @@ struct PlanFeatureList: View {
                         adding = nil
                     }
                 } else if section.features.isEmpty {
-                    Text(section.kind == .done
-                         ? "Chưa có gì. AI sẽ chuyển vào đây khi làm xong."
-                         : "Chưa có gì. Kéo một tính năng vào đây hoặc bấm +.")
+                    Text("Chưa có gì. Kéo một tính năng vào đây hoặc bấm +.")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.tertiaryText)
                         .frame(maxWidth: .infinity, minHeight: 36)
@@ -153,7 +170,7 @@ struct PlanFeatureList: View {
         .background(target == section.id ? style.tint.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 10))
         .contentShape(Rectangle())
         .dropDestination(for: String.self) { ids, _ in
-            guard section.kind != .done, let feature = all.first(where: { $0.id == ids.first }) else { return false }
+            guard let feature = all.first(where: { $0.id == ids.first }) else { return false }
             return model.changeFeatures { try $0.moveFeature(feature, to: section.title) }
         } isTargeted: { over in
             if over { target = section.id } else if target == section.id { target = nil }
@@ -161,24 +178,23 @@ struct PlanFeatureList: View {
     }
 
     @ViewBuilder private func row(_ feature: PlanFeature, in section: PlanFeatureSection) -> some View {
-        if editing?.id == feature.id, section.kind != .done {
+        if editing?.id == feature.id {
             field($editedText, .edit) { commitEdit() } cancel: { editing = nil }
         } else {
             let isDone = section.kind == .done || feature.isTicked
             let style = style(isDone ? .done : section.kind)
             PlanFeatureRow(
                 feature: feature, isDone: isDone, icon: style.icon, tint: style.tint,
-                start: section.kind == .wanted ? { move(feature, .doing) } : nil,
-                reopen: section.kind == .done ? { move(feature, .wanted) } : nil,
-                // Rewording a finished one would claim something else was done.
-                edit: section.kind == .done ? nil : { beginEdit(feature) },
+                current: section.title, statuses: sections.map(\.title),
+                setStatus: { title in model.changeFeatures { try $0.moveFeature(feature, to: title) } },
+                edit: { beginEdit(feature) },
                 delete: { deleting = feature }
             )
             .draggable(feature.id)
             .contextMenu {
-                if section.kind != .done { Button("Sửa") { beginEdit(feature) } }
+                Button("Sửa") { beginEdit(feature) }
                 Menu("Chuyển sang") {
-                    ForEach(sections.filter { $0.id != section.id && $0.kind != .done }) { other in
+                    ForEach(sections.filter { $0.id != section.id }) { other in
                         Button(other.title) { model.changeFeatures { try $0.moveFeature(feature, to: other.title) } }
                     }
                 }
@@ -200,11 +216,6 @@ struct PlanFeatureList: View {
             .padding(10)
             .background(Theme.cardBackground, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.selection))
-    }
-
-    private func move(_ feature: PlanFeature, _ kind: PlanFeatureSection.Kind) {
-        guard let to = sections.first(where: { $0.kind == kind }) else { return }
-        model.changeFeatures { try $0.moveFeature(feature, to: to.title) }
     }
 
     private func beginEdit(_ feature: PlanFeature) {
@@ -231,22 +242,31 @@ private struct PlanFeatureRow: View {
     let isDone: Bool
     let icon: String
     let tint: Color
-    /// Only for a feature not started.
-    let start: (() -> Void)?
-    /// Only for a finished one that turns out not to be.
-    let reopen: (() -> Void)?
-    let edit: (() -> Void)?
+    let current: String
+    let statuses: [String]
+    let setStatus: (String) -> Void
+    let edit: () -> Void
     let delete: () -> Void
 
+    @State private var choosing = false
     @State private var isHovered = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 22, height: 22)
-                .accessibilityLabel(isDone ? "Đã có" : "Chưa xong")
+            IconButton(title: "Đổi trạng thái", icon: icon, iconSize: 14, tint: tint, side: 22,
+                       isActive: choosing) { choosing = true }
+                .popover(isPresented: $choosing, arrowEdge: .bottom) {
+                    VStack(spacing: 2) {
+                        ForEach(statuses, id: \.self) { status in
+                            WorkMenuRow(title: status, icon: status == current ? "checkmark" : "circle") {
+                                choosing = false
+                                setStatus(status)
+                            }
+                        }
+                    }
+                    .padding(6)
+                    .frame(width: 180)
+                }
             VStack(alignment: .leading, spacing: 3) {
                 Text(feature.text)
                     .font(.system(size: 13))
@@ -262,16 +282,7 @@ private struct PlanFeatureRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             // Kept in the layout, so the text does not reflow under the pointer.
             HStack(spacing: 2) {
-                if let start {
-                    IconButton(title: "Bắt đầu làm", icon: "play.fill", side: 22, action: start)
-                }
-                if let reopen {
-                    IconButton(title: "Chưa đạt, đưa lại vào “Muốn thêm”", icon: "arrow.uturn.backward",
-                               side: 22, action: reopen)
-                }
-                if let edit {
-                    IconButton(title: "Sửa", icon: "pencil", side: 22, action: edit)
-                }
+                IconButton(title: "Sửa", icon: "pencil", side: 22, action: edit)
                 IconButton(title: "Xóa", icon: "trash", side: 22, action: delete)
             }
             .opacity(isHovered ? 1 : 0)
@@ -282,6 +293,6 @@ private struct PlanFeatureRow: View {
                     in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
-        .onTapGesture(count: 2) { edit?() }
+        .onTapGesture(count: 2, perform: edit)
     }
 }

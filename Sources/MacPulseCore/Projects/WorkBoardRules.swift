@@ -67,6 +67,8 @@ enum WorkBoardRules {
     5. Task đã xong mà có `.macpulse/plan/tinh-nang.md`: chuyển tính năng tương ứng
        (trường `features` của task, nếu có) sang "Đã có", sửa cùng lúc với code
        (trong thư mục đang làm, kể cả worktree). Task không phải tính năng thì bỏ qua.
+       Chỉ đổi đúng tính năng của task này; không duyệt hay đổi trạng thái tính năng
+       khác (tốn token), chỉ làm vậy khi người dùng yêu cầu.
        Người dùng trả task lại thì sửa lại dòng đó.
 
     Giữ nguyên các trường khác và định dạng JSON. Đọc lại file ngay trước khi ghi,
