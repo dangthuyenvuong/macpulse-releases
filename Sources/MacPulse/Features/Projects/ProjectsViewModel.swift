@@ -82,6 +82,8 @@ final class ProjectsViewModel {
     var taskLinks: [UUID: TaskLinks] = [:]
     /// Tasks whose worktree is being made or merged.
     var busyTasks: Set<UUID> = []
+    /// Chats a task is being made of.
+    @ObservationIgnored var makingTaskOfChats: Set<String> = []
     /// Why the last background run of a task did not start.
     var backgroundProblems: [UUID: BackgroundProblem] = [:]
     /// The sign-in of the `claude` command, started from a task.
@@ -166,8 +168,17 @@ final class ProjectsViewModel {
     func updateBoards(of id: UUID, fallback: WorkBoards, _ change: (inout WorkBoards) -> Void) -> WorkBoards? {
         guard let project = list.known.first(where: { $0.id == id }) else { return nil }
         do {
+            var deleted: Set<UUID> = []
             let result = try Self.boardStore(project, projectsFile: store.fileURL)
-                .update(fallback: loadedBoards(of: id) ?? fallback, change)
+                .update(fallback: loadedBoards(of: id) ?? fallback) { data in
+                    let before = Set(data.boards.flatMap(\.cards).map(\.id))
+                    change(&data)
+                    deleted = before.subtracting(data.boards.flatMap(\.cards).map(\.id))
+                }
+            // The chats of a deleted task are free to be given another.
+            if deleted.contains(where: { !links(of: id).chats(of: $0).isEmpty }) {
+                changeLinks(of: id) { links in deleted.forEach { links.forget($0) } }
+            }
             if loadedBoardsID == id {
                 workBoards = result.boards
                 boardsAreSaved = result.isSaved

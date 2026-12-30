@@ -70,6 +70,11 @@ terminal.
 - Người dùng xóa dòng đánh dấu thì không tự gắn được. Khi đó dùng **Gắn chat có sẵn** (chọn
   từ danh sách chat của dự án). Cũng có **Gỡ**.
 
+**Tạo task từ chat** (chiều ngược lại): chat chưa gắn task có nút **+ Task**, đúng chỗ của nút **Task**.
+MacPulse tạo thẻ tên theo chat, nội dung là tin nhắn đầu tiên, ở bảng đang chọn, cột "Đang làm", gắn
+chat vào thẻ rồi mở thẻ. Trước khi tạo có hộp thoại hỏi (sửa được tên), bấm Hủy thì không tạo gì. Xóa task trong app thì chat
+được gỡ liên kết và lại có nút **+ Task**. Không gửi gì vào chat.
+
 ## 5. Nhánh và worktree
 
 | | Nhánh hiện tại | Worktree riêng |

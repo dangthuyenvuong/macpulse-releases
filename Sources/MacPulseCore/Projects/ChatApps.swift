@@ -87,6 +87,25 @@ public protocol ChatCatalog: Sendable {
     func activity() async -> [ChatActivity]
     /// The task named in the first message of each recently used chat that has one.
     func taskChats() async -> [String: UUID]
+    /// What the user first wrote in a chat, for a task made of it.
+    func firstMessage(of id: String) async -> String?
     /// The chat the desktop app showed last, and when it was brought up.
     func focusedSession() async -> (id: String, date: Date)?
+}
+
+/// A first message as the user would know it, without what the apps add.
+enum FirstMessage {
+    static let maxLength = 20_000
+    private static let added = ["<system-reminder>", "<command-", "<local-command", "<ide_", "[Request interrupted"]
+
+    static func text(of parts: [String]) -> String? {
+        let typed = parts
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { part in !added.contains(where: part.hasPrefix) }
+            .joined(separator: "\n\n")
+            // Pasted text is the user's; only the tags around it are not.
+            .replacing(/<\/?pasted_content[^>\n]*>/, with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? nil : String(typed.prefix(maxLength))
+    }
 }

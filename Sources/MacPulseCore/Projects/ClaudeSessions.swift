@@ -234,6 +234,30 @@ public actor ClaudeCatalog: ChatCatalog {
         return result
     }
 
+    public func firstMessage(of id: String) -> String? {
+        guard UUID(uuidString: id) != nil else { return nil }
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: transcripts, includingPropertiesForKeys: nil
+        )) ?? []
+        let file = folders.prefix(500).lazy.map { $0.appendingPathComponent("\(id).jsonl") }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+        guard let file, let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        // Enough for a first message with pictures in it.
+        let data = (try? handle.read(upToCount: 8_000_000)) ?? Data()
+        for line in data.split(separator: 0x0A) {
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                  object["type"] as? String == "user", object["isMeta"] as? Bool != true,
+                  object["isCompactSummary"] as? Bool != true
+            else { continue }
+            let content = (object["message"] as? [String: Any])?["content"]
+            let parts = (content as? String).map { [$0] }
+                ?? (content as? [[String: Any]])?.compactMap { $0["text"] as? String } ?? []
+            if let text = FirstMessage.text(of: parts) { return text }
+        }
+        return nil
+    }
+
     /// The chat the desktop app showed last, which is the open one, and when it
     /// was brought up.
     public func focusedSession() -> (id: String, date: Date)? {

@@ -183,6 +183,12 @@ public struct TaskLinks: Codable, Equatable, Sendable {
         return true
     }
 
+    /// Drops the chats of a task that is gone. Their marks no longer bring it back.
+    public mutating func forget(_ task: UUID) {
+        tasks[task.uuidString] = nil
+        expected.remove(task.uuidString)
+    }
+
     public mutating func unlink(_ chat: TaskChat) {
         removed.insert(chat)
         detach(chat)

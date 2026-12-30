@@ -73,9 +73,12 @@ struct ChatThreadBar: View {
             // A popover is a window of its own, so the hole below does not cut it.
             .popover(isPresented: $isShowing, arrowEdge: .bottom) { list }
 
-            if let chat = sessions.first(where: { $0.id == currentID }),
-               let linked = model.linkedTask(of: chat) {
-                TaskLinkButton(isOnSelection: true) { model.openTask(linked.task, project: linked.project) }
+            if let chat = sessions.first(where: { $0.id == currentID }) {
+                if let linked = model.linkedTask(of: chat) {
+                    TaskLinkButton(isOnSelection: true) { model.openTask(linked.task, project: linked.project) }
+                } else if let project = taskProject {
+                    TaskLinkButton(isOnSelection: false, creates: true) { model.createTask(from: chat, in: project) }
+                }
             }
 
             Button(action: newChat) {
@@ -130,6 +133,10 @@ struct ChatThreadBar: View {
         }
     }
 
+    private var taskProject: DevProject? {
+        folder.flatMap { model.taskProject(forChatsIn: $0, app: app) }
+    }
+
     // MARK: - The list
 
     /// Chats still open come before the ones marked done.
@@ -175,6 +182,7 @@ struct ChatThreadBar: View {
                             .help(entry.path)
                         }
                     } else {
+                        let project = taskProject
                         ForEach(shown) { chat in
                             let linked = model.linkedTask(of: chat)
                             ChatThreadRow(
@@ -189,7 +197,11 @@ struct ChatThreadBar: View {
                                 onTask: linked.map { found in {
                                     isShowing = false
                                     model.openTask(found.task, project: found.project)
-                                } }
+                                } },
+                                onCreateTask: linked == nil ? project.map { project in {
+                                    isShowing = false
+                                    model.createTask(from: chat, in: project)
+                                } } : nil
                             ) { show(chat) }
                             .disabled(!exists(chat.directory))
                         }
@@ -244,6 +256,8 @@ private struct ChatThreadRow: View {
     var onRename: (() -> Void)? = nil
     /// Set when the chat is linked to a task.
     var onTask: (() -> Void)? = nil
+    /// Set when the chat has no task yet and one can be made.
+    var onCreateTask: (() -> Void)? = nil
     let action: () -> Void
     @State private var isHovered = false
 
@@ -260,7 +274,8 @@ private struct ChatThreadRow: View {
             }
             .padding(.leading, 8)
             // Room for the button.
-            .padding(.trailing, 8 + (onTask == nil ? 0 : TaskLinkButton.room) + (isHovered && onRename != nil ? 22 : 0))
+            .padding(.trailing, 8 + (onTask == nil && onCreateTask == nil ? 0 : TaskLinkButton.room)
+                + (isHovered && onRename != nil ? 22 : 0))
             .frame(height: 26)
             .background(
                 isSelected ? Theme.selection : isHovered ? Theme.cardBackgroundStrong : .clear,
@@ -276,6 +291,8 @@ private struct ChatThreadRow: View {
                 }
                 if let onTask {
                     TaskLinkButton(isOnSelection: isSelected, action: onTask)
+                } else if let onCreateTask {
+                    TaskLinkButton(isOnSelection: isSelected, creates: true, action: onCreateTask)
                 }
             }
             .padding(.trailing, 4)

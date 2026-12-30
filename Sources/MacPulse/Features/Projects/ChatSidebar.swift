@@ -228,6 +228,9 @@ struct ChatSidebar: View {
         .buttonStyle(.plain)
     }
 
+    /// A task's worktree has no board of its own.
+    private var hasBoard: Bool { !TaskWorktree.isTaskWorktree(project.path) }
+
     private func row(_ session: ChatSession) -> some View {
         let linked = model.linkedTask(of: session)
         return ChatSessionRow(
@@ -240,7 +243,8 @@ struct ChatSidebar: View {
             isUnread: !busy.contains(session.id) && model.isUnread(session.id, app: app),
             isDone: isDone(session),
             exists: FileManager.default.fileExists(atPath: session.directory),
-            onTask: linked.map { found in { model.openTask(found.task, project: found.project) } }
+            onTask: linked.map { found in { model.openTask(found.task, project: found.project) } },
+            onCreateTask: linked == nil && hasBoard ? { model.createTask(from: session, in: project) } : nil
         ) {
             clicked = (session.id, Date())
             noteOpenChat()
@@ -304,6 +308,8 @@ private struct ChatSessionRow: View {
     let exists: Bool
     /// Set when the chat is linked to a task.
     let onTask: (() -> Void)?
+    /// Set when the chat has no task yet and one can be made.
+    let onCreateTask: (() -> Void)?
     let action: () -> Void
     let onRename: () -> Void
     let onDone: () -> Void
@@ -386,7 +392,7 @@ private struct ChatSessionRow: View {
             }
             .padding(.leading, 10)
             // Room for the buttons.
-            .padding(.trailing, (isHovered ? 82 : 10) + (onTask == nil ? 0 : TaskLinkButton.room))
+            .padding(.trailing, (isHovered ? 82 : 10) + (onTask == nil && onCreateTask == nil ? 0 : TaskLinkButton.room))
             .padding(.vertical, 6)
             .background(isActive ? Theme.selection : isHovered ? Theme.cardBackgroundStrong : .clear)
             .contentShape(Rectangle())
@@ -412,6 +418,8 @@ private struct ChatSessionRow: View {
                 // Last, so hovering does not move it from under the pointer.
                 if let onTask {
                     TaskLinkButton(isOnSelection: isActive, action: onTask)
+                } else if let onCreateTask {
+                    TaskLinkButton(isOnSelection: isActive, creates: true, action: onCreateTask)
                 }
             }
             .padding(.trailing, 8)
@@ -422,8 +430,8 @@ private struct ChatSessionRow: View {
     }
 }
 
-/// Opens the task of a linked chat. Filled, so it is found on a plain row and on
-/// the blue of the chosen one.
+/// Opens the task of a linked chat, or makes one of a chat that has none, from
+/// the same place. Filled for a task there is, outlined for one to be made.
 struct TaskLinkButton: View {
     static let width: CGFloat = 50
     /// What a row leaves free for it.
@@ -431,27 +439,38 @@ struct TaskLinkButton: View {
 
     /// White on blue there, the other way round elsewhere.
     let isOnSelection: Bool
+    var creates = false
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 3) {
-                Image(systemName: "checklist")
+                Image(systemName: creates ? "plus" : "checklist")
                     .font(.system(size: 9.5, weight: .bold))
                 Text("Task")
                     .font(.system(size: 10.5, weight: .semibold))
             }
-            .foregroundStyle(isOnSelection ? Theme.selection : .white)
+            .foregroundStyle(creates || !isOnSelection ? .white : Theme.selection)
             .frame(width: Self.width, height: 19)
-            .background(isOnSelection ? .white : Theme.selection, in: Capsule())
-            .brightness(isHovered ? (isOnSelection ? -0.08 : 0.1) : 0)
+            .background(fill, in: Capsule())
+            .overlay {
+                if creates { Capsule().strokeBorder(Color.white.opacity(isOnSelection ? 0.8 : 0.35)) }
+            }
+            .brightness(isHovered && !creates ? (isOnSelection ? -0.08 : 0.1) : 0)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .tooltip("Mở task")
-        .accessibilityLabel("Mở task")
+        .tooltip(title)
+        .accessibilityLabel(title)
+    }
+
+    private var title: String { creates ? "Tạo task từ chat này" : "Mở task" }
+
+    private var fill: Color {
+        if creates { return Color.white.opacity(isHovered ? 0.22 : 0) }
+        return isOnSelection ? .white : Theme.selection
     }
 }
 

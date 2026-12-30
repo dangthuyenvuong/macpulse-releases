@@ -228,6 +228,18 @@ public struct WorkBoard: Identifiable, Codable, Equatable, Sendable {
         cards.insert(card, at: target.flatMap { t in cards.firstIndex { $0.id == t } } ?? cards.endIndex)
     }
 
+    /// A card for work a chat is already doing, so it starts as in hand. Without
+    /// a column named so, it goes to the first one that does not finish cards.
+    public mutating func addTaskInHand(title: String, notes: String = "") -> WorkCard? {
+        guard let column = columns.first(where: { $0.name == "Đang làm" })
+            ?? columns.first(where: { !$0.finishesCards }) ?? columns.first else { return nil }
+        var card = WorkCard(columnID: column.id)
+        card.title = String(title.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(120))
+        card.notes = notes
+        upsert(card)
+        return cards.last
+    }
+
     /// Work has begun on a card: it leaves "to do" where there is a column for
     /// work in hand. A card anywhere else stays.
     public mutating func start(_ id: UUID) {
