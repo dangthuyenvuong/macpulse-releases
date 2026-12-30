@@ -184,6 +184,7 @@ extension ProjectsViewModel {
                 }
                 $0.setAssignment(nil, of: task)
             }
+            if let session = started.session { nameTaskChats([session: task], cards: [card]) }
             startTasks([task], in: id)
         }
     }

@@ -1,0 +1,41 @@
+{
+  "assignee" : "",
+  "columnID" : "F36DF5E2-6515-4BB1-9608-BB5DF8D98D26",
+  "created" : 820317931.395206,
+  "history" : [
+    {
+      "date" : 820317936.85204,
+      "id" : "EF7C6F0B-B3BF-4742-BAAB-5D425169D52B",
+      "text" : "Tạo công việc"
+    },
+    {
+      "date" : 820317937.945037,
+      "id" : "35BEACBF-5253-4B51-AC2E-1D09143306D4",
+      "text" : "Đổi tên thành “Tối ưu AI Agent”"
+    },
+    {
+      "date" : 820317939.835417,
+      "id" : "10E0AE27-B130-43FE-88BC-62DB5743FA25",
+      "text" : "Đổi tên thành “Tối ưu AI Agent cho công”"
+    },
+    {
+      "date" : 820317942.540046,
+      "id" : "BC61FB5C-2671-4B48-9085-F7B9AFB03B91",
+      "text" : "Đổi tên thành “Tối ưu AI Agent cho công việc”"
+    },
+    {
+      "date" : 820318022.022822,
+      "id" : "3466DCE2-F437-453A-A74F-C54C8C6B2087",
+      "text" : "Chuyển sang “Đang làm”"
+    },
+    {
+      "date" : 820318189.513852,
+      "id" : "82C59D3A-0497-487F-8B67-C0A424DDCA51",
+      "text" : "Chuyển sang “Kiểm tra lại”"
+    }
+  ],
+  "id" : "1B145F18-3C02-40C0-BA60-5E0B555414E0",
+  "notes" : "- Khi giao việc cho AI thì sẽ mở luồng chat mới, luồng chat mới nên được đặt tên cố định là tên task thay vì để tên tự Agent đặt, ngoài ra trong phần quản lý các luồng chat trong chat AI nên cho phép đổi tên chat ngay trong phần mền\n- Thêm luồng chat nào đã gắn cho task thì thêm button để user mở task popup ngay trong luồng chat mà không cần chuyển sang tab công việc",
+  "priority" : "normal",
+  "title" : "Tối ưu AI Agent cho công việc"
+}

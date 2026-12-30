@@ -40,6 +40,7 @@ public actor ClaudeCatalog: ChatCatalog {
         var directory: String?
         var finished: Date?
         var focused: Date?
+        var isNamedByUser = false
     }
 
     public init(transcripts: URL, desktop: URL, live: URL) {
@@ -104,7 +105,8 @@ public actor ClaudeCatalog: ChatCatalog {
                 lastActivity: app?.date ?? file.date,
                 isPinned: isPinned(file.id),
                 isPinnedInApp: app?.isPinned ?? false,
-                isArchived: app?.isArchived ?? false
+                isArchived: app?.isArchived ?? false,
+                isNamedByUser: app?.isNamedByUser ?? false
             )
         }
         .sorted { (rank($0.id), $1.lastActivity) < (rank($1.id), $0.lastActivity) }
@@ -390,7 +392,8 @@ public actor ClaudeCatalog: ChatCatalog {
                 priorIDs: object["priorCliSessionIds"] as? [String] ?? [],
                 directory: object["cwd"] as? String,
                 finished: date("lastTurnEdgeAt"),
-                focused: date("lastFocusedAt")
+                focused: date("lastFocusedAt"),
+                isNamedByUser: object["titleSource"] as? String == "user"
             )
             recordCache[url] = (modified, id, session)
             result[id] = session

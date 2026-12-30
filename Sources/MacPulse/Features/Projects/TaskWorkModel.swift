@@ -57,6 +57,44 @@ extension ProjectsViewModel {
         }
     }
 
+    /// Reads the links not read yet, so that chats can tell of their tasks.
+    func loadTaskLinks() {
+        for project in list.known where taskLinks[project.id] == nil {
+            let file = TaskLinks.file(projectsFile: store.fileURL, project: project.id)
+            taskLinks[project.id] = try? TaskLinks.load(file)
+        }
+    }
+
+    /// The task a chat is linked to, in whichever project that is.
+    func linkedTask(of chat: ChatSession) -> (project: UUID, task: UUID)? {
+        let link = TaskChat(app: chat.app, id: chat.id)
+        for project in list.known {
+            if let task = taskLinks[project.id]?.task(of: link) { return (project.id, task) }
+        }
+        return nil
+    }
+
+    /// Opens a task's window over whatever is on screen.
+    func openTask(_ task: UUID, project id: UUID) {
+        guard let storage = boardStore(of: id) else {
+            return report("Không mở được task", "Không đọc được thư mục của dự án.")
+        }
+        // Boards already held may be behind the files.
+        boardsChanged(of: id)
+        Task {
+            let saved = await Task.detached { Result { try storage.load() } }.value
+            guard case .success(let found) = saved else {
+                return report("Không mở được task", "Không đọc được bảng công việc.")
+            }
+            let boards = loadedBoards(of: id) ?? found
+            guard let boards, let board = boards.boards.first(where: { $0.cards.contains { $0.id == task } }),
+                  let card = board.cards.first(where: { $0.id == task }) else {
+                return report("Không mở được task", "Task này không còn trên bảng công việc.")
+            }
+            WorkCardWindow.show(card, board: board.id, project: id, boards: boards, store: storage, model: self)
+        }
+    }
+
     /// Notes which AI a task is to go to. Nothing is opened until it is run.
     func setAssignment(_ assignment: TaskAssignment?, task: UUID, project: UUID) {
         changeLinks(of: project) { $0.setAssignment(assignment, of: task) }
@@ -128,8 +166,10 @@ extension ProjectsViewModel {
         for project in list.projects {
             var links = links(of: project.id)
             var started: [UUID] = []
+            var adopted: [String: UUID] = [:]
             for (session, task) in found where links.adopt(TaskChat(app: app, id: session), to: task) {
                 started.append(task)
+                adopted[session] = task
             }
             if links != taskLinks[project.id] { taskLinks[project.id] = links }
             guard !started.isEmpty else { continue }
@@ -138,6 +178,8 @@ extension ProjectsViewModel {
             } catch {
                 errorMessage = "Không lưu được liên kết chat: \(error.localizedDescription)"
             }
+            let cards = (try? boardStore(of: project.id)?.load())?.boards.flatMap(\.namedCards)
+            nameTaskChats(adopted, cards: cards ?? [])
             startTasks(started, in: project.id)
         }
     }

@@ -56,6 +56,7 @@ struct ChatSidebar: View {
                 try? await Task.sleep(for: .seconds(10))
             }
         }
+        .task(id: project.id) { model.loadTaskLinks() }
         // Cheap to read, and starting or finishing should show at once.
         .task {
             while !Task.isCancelled {
@@ -162,7 +163,7 @@ struct ChatSidebar: View {
     /// What is still being worked on; searching reaches done chats too.
     private var shown: [ChatSession] {
         listed.filter {
-            search.isEmpty ? !isDone($0) : $0.title.localizedStandardContains(search)
+            search.isEmpty ? !isDone($0) : model.title(of: $0).localizedStandardContains(search)
         }
     }
 
@@ -228,19 +229,24 @@ struct ChatSidebar: View {
     }
 
     private func row(_ session: ChatSession) -> some View {
-        ChatSessionRow(
+        let linked = model.linkedTask(of: session)
+        return ChatSessionRow(
             session: session,
+            title: model.title(of: session),
             isActive: model.activeChat(app, of: project.id) == session.id,
             isOpen: model.isClaudeSessionOpen(session.id, in: project.id),
             isBusy: busy.contains(session.id),
             isWaiting: model.isWaiting(session.id, app: app),
             isUnread: !busy.contains(session.id) && model.isUnread(session.id, app: app),
             isDone: isDone(session),
-            exists: FileManager.default.fileExists(atPath: session.directory)
+            exists: FileManager.default.fileExists(atPath: session.directory),
+            onTask: linked.map { found in { model.openTask(found.task, project: found.project) } }
         ) {
             clicked = (session.id, Date())
             noteOpenChat()
             model.showInApp(session, in: project)
+        } onRename: {
+            model.renameChat(session)
         } onDone: {
             model.toggleChatDone(session)
         } onPin: {
@@ -285,6 +291,7 @@ private struct NewChatButton: View {
 
 private struct ChatSessionRow: View {
     let session: ChatSession
+    let title: String
     let isActive: Bool
     let isOpen: Bool
     let isBusy: Bool
@@ -295,7 +302,10 @@ private struct ChatSessionRow: View {
     /// Marked as finished.
     let isDone: Bool
     let exists: Bool
+    /// Set when the chat is linked to a task.
+    let onTask: (() -> Void)?
     let action: () -> Void
+    let onRename: () -> Void
     let onDone: () -> Void
     let onPin: () -> Void
     @State private var isHovered = false
@@ -339,7 +349,7 @@ private struct ChatSessionRow: View {
                     }
                 }
                 .frame(width: 14, height: 16)
-                Text(session.title)
+                Text(title)
                     .font(.system(size: 12, weight: isUnread || isWaiting ? .bold : .regular))
                     .foregroundStyle(isDone && !isActive ? Theme.secondaryText : .white)
                     .lineLimit(1)
@@ -376,7 +386,7 @@ private struct ChatSessionRow: View {
             }
             .padding(.leading, 10)
             // Room for the buttons.
-            .padding(.trailing, isHovered ? 58 : 10)
+            .padding(.trailing, (isHovered ? 82 : 10) + (onTask == nil ? 0 : TaskLinkButton.room))
             .padding(.vertical, 6)
             .background(isActive ? Theme.selection : isHovered ? Theme.cardBackgroundStrong : .clear)
             .contentShape(Rectangle())
@@ -385,8 +395,9 @@ private struct ChatSessionRow: View {
         .disabled(!exists)
         .opacity(exists ? 1 : 0.45)
         .overlay(alignment: .trailing) {
-            if isHovered {
-                HStack(spacing: 2) {
+            HStack(spacing: 2) {
+                if isHovered {
+                    IconButton(title: "Đổi tên", icon: "pencil", weight: .regular, side: 22, action: onRename)
                     IconButton(
                         title: isDone ? "Mở lại" : "Đánh dấu xong",
                         icon: isDone ? "arrow.uturn.backward" : "checkmark",
@@ -398,12 +409,49 @@ private struct ChatSessionRow: View {
                         weight: .regular, side: 22, action: onPin
                     )
                 }
-                .padding(.trailing, 8)
+                // Last, so hovering does not move it from under the pointer.
+                if let onTask {
+                    TaskLinkButton(isOnSelection: isActive, action: onTask)
+                }
             }
+            .padding(.trailing, 8)
         }
         .onHover { isHovered = $0 }
         .accessibilityAddTraits(isActive ? .isSelected : [])
-        .help(exists ? session.title : "Thư mục của chat này không còn: \(session.directory)")
+        .help(exists ? title : "Thư mục của chat này không còn: \(session.directory)")
+    }
+}
+
+/// Opens the task of a linked chat. Filled, so it is found on a plain row and on
+/// the blue of the chosen one.
+struct TaskLinkButton: View {
+    static let width: CGFloat = 50
+    /// What a row leaves free for it.
+    static let room = width + 4
+
+    /// White on blue there, the other way round elsewhere.
+    let isOnSelection: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: "checklist")
+                    .font(.system(size: 9.5, weight: .bold))
+                Text("Task")
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .foregroundStyle(isOnSelection ? Theme.selection : .white)
+            .frame(width: Self.width, height: 19)
+            .background(isOnSelection ? .white : Theme.selection, in: Capsule())
+            .brightness(isHovered ? (isOnSelection ? -0.08 : 0.1) : 0)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .tooltip("Mở task")
+        .accessibilityLabel("Mở task")
     }
 }
 

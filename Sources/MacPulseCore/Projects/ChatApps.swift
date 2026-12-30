@@ -53,10 +53,12 @@ public struct ChatSession: Identifiable, Hashable, Sendable {
     /// What the desktop app says, which a pin made elsewhere may differ from.
     public let isPinnedInApp: Bool
     public let isArchived: Bool
+    /// The user named it in the app, rather than the app itself.
+    public let isNamedByUser: Bool
 
     public init(
         app: ChatApp = .claude, id: String, title: String, directory: String, lastActivity: Date,
-        isPinned: Bool, isPinnedInApp: Bool? = nil, isArchived: Bool
+        isPinned: Bool, isPinnedInApp: Bool? = nil, isArchived: Bool, isNamedByUser: Bool = false
     ) {
         self.app = app
         self.id = id
@@ -66,6 +68,7 @@ public struct ChatSession: Identifiable, Hashable, Sendable {
         self.isPinned = isPinned
         self.isPinnedInApp = isPinnedInApp ?? isPinned
         self.isArchived = isArchived
+        self.isNamedByUser = isNamedByUser
     }
 
     /// The link is the app's own.

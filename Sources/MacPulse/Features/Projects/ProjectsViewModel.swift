@@ -787,6 +787,37 @@ final class ProjectsViewModel {
         persist()
     }
 
+    func title(of chat: ChatSession) -> String {
+        list.title(of: chat)
+    }
+
+    /// Kept here only: nothing is written to either app's files.
+    func renameChat(_ chat: ChatSession) {
+        let alert = NSAlert()
+        alert.messageText = "Đổi tên chat"
+        alert.informativeText = "Tên này chỉ dùng trong MacPulse; app \(chat.app.appName) vẫn giữ tên của nó."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.stringValue = title(of: chat)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Đổi tên")
+        alert.addButton(withTitle: "Hủy")
+        if list.chatNames?[chat.id] != nil { alert.addButton(withTitle: "Dùng tên mặc định") }
+        alert.window.initialFirstResponder = field
+        let answer = alert.runModal()
+        guard answer != .alertSecondButtonReturn else { return }
+        list.setChatName(answer == .alertFirstButtonReturn ? field.stringValue : nil, id: chat.id)
+        persist()
+    }
+
+    /// Names the chats of tasks just handed over after those tasks.
+    func nameTaskChats(_ chats: [String: UUID], cards: [WorkCard]) {
+        for (chat, task) in chats {
+            guard let card = cards.first(where: { $0.id == task }) else { continue }
+            list.setTaskChatName(card.title, id: chat)
+        }
+        persist()
+    }
+
     func isChatDone(_ chat: ChatSession) -> Bool {
         list.isChatDone(chat.id, lastActivity: chat.lastActivity)
     }
@@ -905,7 +936,7 @@ final class ProjectsViewModel {
         }
         // Two programs writing one chat would tangle it.
         if existing == nil, chat.lastActivity.timeIntervalSinceNow > -60,
-           !TerminalConfirmation.resumeActiveChat(chat.title) {
+           !TerminalConfirmation.resumeActiveChat(title(of: chat)) {
             return
         }
         if let existing { closeTerminal(existing.id, in: project.id) }
@@ -913,7 +944,7 @@ final class ProjectsViewModel {
         guard let session = terminals(for: project.id).active else { return }
         session.claudeSessionID = chat.id
         session.claudeStartedAt = Date()
-        session.rename(chat.title)
+        session.rename(title(of: chat))
         session.type("\(command(chat.app)) \(chat.app == .claude ? "--resume" : "resume") \(chat.id)")
     }
 

@@ -390,7 +390,7 @@ struct TaskChatSection: View {
         let state = model.state(of: chat)
         return HStack(spacing: 8) {
             TaskChatMark(app: chat.chatApp, state: state)
-            Text("\(chat.chatApp?.title ?? chat.app) · \(known?.title ?? "Chat")")
+            Text("\(chat.chatApp?.title ?? chat.app) · \(known.map(model.title) ?? "Chat")")
                 .lineLimit(1)
             Spacer(minLength: 8)
             Text(state.title).foregroundStyle(Theme.secondaryText)
@@ -432,7 +432,7 @@ struct TaskChatSection: View {
                         .foregroundStyle(Theme.secondaryText).padding(8)
                 }
                 ForEach(Array(free)) { chat in
-                    WorkMenuRow(title: "\(chat.app.title) · \(chat.title)", icon: "bubble.left") {
+                    WorkMenuRow(title: "\(chat.app.title) · \(model.title(of: chat))", icon: "bubble.left") {
                         choosingChat = false
                         model.linkChat(chat, to: task, project: project)
                     }
