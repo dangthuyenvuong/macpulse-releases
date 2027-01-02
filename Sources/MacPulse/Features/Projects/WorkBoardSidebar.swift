@@ -16,6 +16,7 @@ struct WorkBoardSidebar: View {
             LazyVStack(spacing: 3) {
                 ForEach(model.workBoards?.boards ?? []) { row($0) }
                 planSection
+                TeamSidebarRow(model: model)
             }
         }
         // The empty part below the list takes a right click too.

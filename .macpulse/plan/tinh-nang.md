@@ -13,6 +13,7 @@
 - Mục Kế hoạch: danh sách tính năng; task chọn tính năng chưa xong hoặc thêm tính năng mới.
 - Skill để AI tự lập kế hoạch và tạo task.
 - Nhãn task trên danh sách chat.
+- Quản lý thành viên của dự án.
 
 ## Đang làm
 

@@ -52,6 +52,23 @@ Prefix `/api/public/v1/macpulse/projects/{key}`. JSON read responses use
   Names use a UUID and an image extension. Uploads are limited to 10 MB per file
   and 128 MB per board.
 
+## Project details and members
+
+`PUT /team` accepts `{ project, members }`, both optional, and returns the
+merged result in the same shape. `project` is `{ name, repository, updatedAt }`;
+a member is `{ login, name, avatarUrl, githubId, role, removed, updatedAt }`.
+`updatedAt` is in milliseconds since 1970. For the project and for each login
+(compared without case) the newest record wins and an equal one keeps what is
+stored. Zero marks what a client filled in by itself. A removed member stays
+as a marker. A project holds at most 500 members. A change sends `data: team`
+on the event stream. This route is public like the others, so anyone who can
+derive the project key can read the members' GitHub logins and names. No email
+address is sent. A server without the route answers 404, which the client
+ignores.
+
+The client keeps the records in `.macpulse/config/project.json` and
+`.macpulse/config/members/<login>.json`, which are meant to be committed.
+
 ## Client behavior
 
 The first visit to Công việc for an open project subscribes to events and

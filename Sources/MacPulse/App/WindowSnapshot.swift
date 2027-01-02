@@ -34,7 +34,7 @@ enum WindowSnapshot {
         switch ProcessInfo.processInfo.environment["MACPULSE_BOARD_SCREEN"] {
         case "task":
             window = NSApp.windows.first { $0 is NSPanel && $0.isVisible } ?? window
-        case "board":
+        case "board", "members":
             window = window?.attachedSheet ?? window
         case "settings":
             window = NSApp.windows.first { $0.className.contains("Popover") && $0.isVisible } ?? window
@@ -49,7 +49,7 @@ enum WindowSnapshot {
         let environment = ProcessInfo.processInfo.environment
         if let width = environment["MACPULSE_SNAPSHOT_WIDTH"].flatMap(Double.init),
            let height = environment["MACPULSE_SNAPSHOT_HEIGHT"].flatMap(Double.init),
-           environment["MACPULSE_BOARD_SCREEN"].map({ !["task", "settings", "board"].contains($0) }) ?? true {
+           environment["MACPULSE_BOARD_SCREEN"].map({ !["task", "settings", "board", "members"].contains($0) }) ?? true {
             window.setContentSize(NSSize(width: width, height: height))
             window.layoutIfNeeded()
         }

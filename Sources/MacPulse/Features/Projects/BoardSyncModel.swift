@@ -42,6 +42,7 @@ final class BoardSyncModel {
         let (requests, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         var initialRequested = false
         var full = false
+        var team = false
         var boards = Set<UUID>()
         var worker: Task<Void, Never>?
         var events: Task<Void, Never>?
@@ -57,6 +58,11 @@ final class BoardSyncModel {
         func request(_ ids: Set<UUID>) {
             guard !ids.isEmpty else { return }
             boards.formUnion(ids)
+            if initialRequested { wake.yield() }
+        }
+
+        func requestTeam() {
+            team = true
             if initialRequested { wake.yield() }
         }
 
@@ -110,6 +116,8 @@ final class BoardSyncModel {
                 let full = session.full
                 let boards = session.boards
                 session.full = false
+                let team = session.team || full
+                session.team = false
                 session.boards.removeAll()
                 do {
                     try check(project, store)
@@ -118,6 +126,7 @@ final class BoardSyncModel {
                     } else {
                         for id in boards { try await syncBoard(id, project: project, session: session, key: key) }
                     }
+                    if team { try await syncTeam(project, session: session, catalog: catalog) }
                     projectStatuses[project] = .synced(Date())
                 } catch is CancellationError {
                     return
@@ -125,6 +134,7 @@ final class BoardSyncModel {
                     projectStatuses[project] = .offline
                     for id in boards { statuses[id] = .offline }
                     if full { session.request() }
+                    if team { session.requestTeam() }
                     session.request(boards)
                     try? await Task.sleep(for: .seconds(5))
                 } catch {
@@ -143,6 +153,27 @@ final class BoardSyncModel {
         sessions[project]?.request(boards)
     }
 
+    func pokeTeam(project: UUID) {
+        sessions[project]?.requestTeam()
+    }
+
+    private func syncTeam(_ project: UUID, session: Session, catalog: SyncClient) async throws {
+        guard let model else { return }
+        try check(project, session.store)
+        await model.team.load(project)
+        guard let store = model.team.store(of: project) else { return }
+        let local = try store.load()
+        let remote: ProjectTeam
+        do {
+            remote = try await catalog.team(local)
+        } catch SyncError.notFound {
+            // Older servers keep boards only.
+            return
+        }
+        try check(project, session.store)
+        if try store.merge(remote) { model.team.reload(project) }
+    }
+
     private func observe(_ catalog: SyncClient, session: Session) {
         session.events = Task { [weak session] in
             while !Task.isCancelled {
@@ -153,6 +184,7 @@ final class BoardSyncModel {
                             switch change {
                             case .ready: session?.request()
                             case .board(let id): session?.request([id])
+                            case .team: session?.requestTeam()
                             }
                         }
                     }

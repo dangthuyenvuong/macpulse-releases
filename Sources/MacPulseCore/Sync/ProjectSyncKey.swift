@@ -10,7 +10,22 @@ public enum ProjectSyncKey {
         return from(remote: output.text)
     }
 
+    /// The remote as "host/owner/name", to show: no scheme, user or credentials.
+    public static func repository(in directory: String) -> String? {
+        guard let output = try? GitProcess.run(
+            ["--no-optional-locks", "config", "--get", "remote.origin.url"], in: directory, limit: 4096
+        ), output.status == 0, !output.isTruncated else { return nil }
+        return parts(remote: output.text).map { "\($0.host)\($0.port.map { ":\($0)" } ?? "")/\($0.repository)" }
+    }
+
     public static func from(remote: String) -> String? {
+        guard let (host, port, repository) = parts(remote: remote) else { return nil }
+        // Host and path are separate so IPv6 or a custom port cannot collide.
+        let canonical = "\(host)\n\(port.map(String.init) ?? "")\n\(repository)"
+        return SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func parts(remote: String) -> (host: String, port: Int?, repository: String)? {
         let remote = remote.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !remote.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
         let host: String
@@ -36,8 +51,6 @@ public enum ProjectSyncKey {
         let parts = repository.split(separator: "/", omittingEmptySubsequences: false)
         guard !host.isEmpty, parts.count >= 2,
               parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
-        // Host and path are separate so IPv6 or a custom port cannot collide.
-        let canonical = "\(host)\n\(port.map(String.init) ?? "")\n\(repository)"
-        return SHA256.hash(data: Data(canonical.utf8)).map { String(format: "%02x", $0) }.joined()
+        return (host, port, repository)
     }
 }

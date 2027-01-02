@@ -111,6 +111,7 @@ final class ProjectsViewModel {
     /// A chat the popup is asked to bring up.
     var chatBubbleRequest: ChatBubbleRequest?
     let boardSync = BoardSyncModel()
+    let team = TeamModel()
     /// The chats of each project's tasks, as far as they have been read.
     var taskLinks: [UUID: TaskLinks] = [:]
     /// Tasks whose worktree is being made or merged.
@@ -167,13 +168,18 @@ final class ProjectsViewModel {
         }.value
         guard !Task.isCancelled, list.selectedID == id else { return }
         show(result, of: id)
+        team.model = self
         boardSync.start(self, project: id)
+        await team.load(id)
     }
 
     /// Picks up changes made outside, such as by git.
     private func reloadBoards(_ project: DevProject) {
         guard loadedBoardsID == project.id else { return }
         reloadPlan(project)
+        let members = team.teams[project.id]
+        team.reload(project.id)
+        if team.teams[project.id] != members { boardSync.pokeTeam(project: project.id) }
         let before = workBoards?.boards ?? []
         show(Result { try Self.boardStore(project, projectsFile: store.fileURL).load() }, of: project.id)
         boardSync.poke(project: project.id, boards: changedBoards(from: before, to: workBoards?.boards ?? []))

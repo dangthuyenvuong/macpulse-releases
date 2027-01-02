@@ -67,6 +67,7 @@ public struct SyncClient: SyncServer {
     public enum Change: Sendable {
         case ready
         case board(UUID)
+        case team
     }
 
     /// One SSE connection. Only complete, bounded events can trigger a refresh.
@@ -95,6 +96,8 @@ public struct SyncClient: SyncServer {
                 let field = String(decoding: line, as: UTF8.self)
                 if field == "data: ready" {
                     event = .ready
+                } else if field == "data: team" {
+                    event = .team
                 } else if field.hasPrefix("data: "), let id = UUID(uuidString: String(field.dropFirst(6))) {
                     event = .board(id)
                 }
@@ -186,6 +189,14 @@ public struct SyncClient: SyncServer {
 
     public func boards() async throws -> [SyncSnapshot.Board] {
         try Self.decode([SyncSnapshot.Board].self, try await Self.send(projectRequest("GET")))
+    }
+
+    /// Sends what is here and returns the merged project details and members.
+    public func team(_ local: ProjectTeam) async throws -> ProjectTeam {
+        var request = projectRequest("PUT", "team")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(local)
+        return try Self.decode(ProjectTeam.self, try await Self.send(request))
     }
 
     public func createBoard(_ board: WorkBoard) async throws {
